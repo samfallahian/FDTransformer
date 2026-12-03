@@ -3389,6 +3389,15 @@ def _next_frame(model):
     return bool(getattr(inner, 'next_frame', False))
 
 
+def ar_retained_forwards(cfg):
+    """Forwards whose graphs frame_ar keeps alive at the AR ceiling: one per
+    frame for frame tokens and next_frame token targets, one per station
+    for legacy next_token rollouts."""
+    per_frame = (cfg.TOKENIZATION == 'frame'
+                 or getattr(cfg, 'TOKEN_TARGET', 'next_token') == 'next_frame')
+    return int(cfg.AR_FRAMES) * (1 if per_frame else int(cfg.NUM_X))
+
+
 def check_token_target(cfg):
     """Reject training options whose alignment assumes next-token targets."""
     if str(getattr(cfg, 'TOKEN_TARGET', 'next_token')) != 'next_frame':
@@ -6106,7 +6115,7 @@ def train(args, log=print):
         # throughout training, so estimating from anything less than the
         # ceiling would under-report the true eventual peak. Do not "fix"
         # this to read a live/current horizon value.
-        n_ar_fwd = int(Config.AR_FRAMES) * (1 if frame_level else Config.NUM_X)
+        n_ar_fwd = ar_retained_forwards(Config)
         ar_peak = _attn_bytes(int(Config.AR_SEQS), rollout_L, forwards=n_ar_fwd)
         ar_peak_str = _fmt_bytes(ar_peak) + f" ({n_ar_fwd} retained forwards)"
     log(_bold("  [memory] expected peak attention-score bytes per path "

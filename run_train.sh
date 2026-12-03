@@ -43,7 +43,7 @@ DECODER="${PFD_DECODER_PATH:-$HERE/assets/Model_GEN3_05_AttentionSE_absolute_bes
 DEFAULT_WARM_START="$HERE/assets/r2_h11_ridge_distill_rollout_best.pt"
 WARM_START=""                      # empty = cold start (the default since 2026-11-05)
 KEEP_SCHEDULE=0                    # 1 = do not apply the warm-start fine-tune schedule
-MAX_STEPS=20000
+MAX_STEPS=""                       # empty = per-arm default (8000 for h13_next_frame, else 20000)
 MAX_HOURS=6.0                      # wall-clock kill switch only; LR schedule uses MAX_STEPS
 VAL_EVERY=500
 ROLLOUT_SEQS=256
@@ -62,6 +62,18 @@ TRIAL112=(
   "WEIGHT_DECAY=0.0966331656012948"
   "DROPOUT=0.07345842794271963"
   "EMA_DECAY=0.98"
+  "AR_LOSS_WEIGHT=0.6828481795652924"
+)
+
+# h13_next_frame: trial112's regularisation with a longer EMA. trial112 was
+# tuned on h11's leaky next-token objective; in r600 its EMA 0.98 (~50-step
+# window) let promotion chase +-3 pt eval noise, while the EMA weights beat
+# the raw ones at every eval. 0.995 (~140-step half-life) still catches up
+# well inside the 500-step eval interval (0.999 did not, OVERVIEW v7.19).
+H13=(
+  "WEIGHT_DECAY=0.0966331656012948"
+  "DROPOUT=0.07345842794271963"
+  "EMA_DECAY=0.995"
   "AR_LOSS_WEIGHT=0.6828481795652924"
 )
 
@@ -86,7 +98,7 @@ usage() {
 Options
   --gpu N              GPU index to train on (default: $GPU). Sets CUDA_VISIBLE_DEVICES=N.
   --arm NAME           arm to train (default: $ARM). See --list-arms.
-  --preset NAME        trial112 | none   (default: trial112 for h11_ridge_distill/h12_delta_rollout/h13_next_frame, else none)
+  --preset NAME        trial112 | h13 | none   (default: h13 for h13_next_frame, trial112 for h11_ridge_distill/h12_delta_rollout, else none)
   --round N            run tag: checkpoints are saved_models/r<N>_<arm>_*.pt (default: $ROUND).
                        Re-using a round RESUMES from r<N>_<arm>_latest.pt unless --fresh.
   --data-dir DIR       folder holding train_80.h5 / val_80.h5 (default: $DATA_DIR)
@@ -96,7 +108,7 @@ Options
                        1% warmup) before your --set values; see WARMSTART_SETS.
   --warm-start-keep-schedule   warm start WITHOUT that fine-tune schedule
   --no-warm-start      cold start (the default; accepted for old command lines)
-  --max-steps N        optimizer steps; also sizes the LR schedule (default: $MAX_STEPS)
+  --max-steps N        optimizer steps; also sizes the LR schedule (default: 8000 for h13_next_frame, else 20000)
   --max-hours H        wall-clock safety net (default: $MAX_HOURS)
   --val-every N        eval cadence in steps (default: $VAL_EVERY)
   --rollout-seqs N     validation rollout sequences per eval (default: $ROLLOUT_SEQS)
@@ -187,13 +199,23 @@ fi
 
 # ------------------------------------------------------------ build command --
 if [[ "$PRESET" == "auto" ]]; then
-  [[ "$ARM" == "h11_ridge_distill" || "$ARM" == "h12_delta_rollout" || "$ARM" == "h13_next_frame" ]] && PRESET="trial112" || PRESET="none"
+  case "$ARM" in
+    h13_next_frame)                       PRESET="h13" ;;
+    h11_ridge_distill|h12_delta_rollout)  PRESET="trial112" ;;
+    *)                                    PRESET="none" ;;
+  esac
 fi
 case "$PRESET" in
   trial112) PRESET_SETS=("${TRIAL112[@]}") ;;
+  h13)      PRESET_SETS=("${H13[@]}") ;;
   none)     PRESET_SETS=() ;;
-  *)        die "unknown --preset '$PRESET' (trial112 | none)" ;;
+  *)        die "unknown --preset '$PRESET' (trial112 | h13 | none)" ;;
 esac
+# r600 (h13): rollout plateaued by ~7k steps, so a 20k cosine was cut by early
+# stopping at LR 3.8e-4 and never annealed. Size the schedule to the plateau.
+if [[ -z "$MAX_STEPS" ]]; then
+  [[ "$ARM" == "h13_next_frame" ]] && MAX_STEPS=8000 || MAX_STEPS=20000
+fi
 [[ -n "$WANDB_GROUP" ]] && SETS+=("WANDB_GROUP=$WANDB_GROUP")
 WS_SETS=()
 if [[ "$MODE" == "train" && -n "$WARM_START" && $KEEP_SCHEDULE -eq 0 ]]; then

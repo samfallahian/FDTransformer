@@ -172,3 +172,53 @@ not raw-velocity errors.
 If frame 1 is positive but the long-horizon numbers do not improve, the
 remaining limit is model capacity or data on 11p4, not the conditioning
 mismatch. That would be the next investigation, not another arm grid.
+
+## r600 result (2026-12-03) and the follow-up schedule fix
+
+Run: `runs/r600_h13_next_frame_gpu0_20261203_163539`. It took 35 min and
+12000 steps. Early stopping fired 5000 steps after the last promotion at
+step 7000. The figures are trainer evaluations on the same 255 sequences as
+the audit.
+
+| | r500 | r600 |
+|---|---|---|
+| frame 1 vs persistence | −28.65% | **+27.4%** |
+| pooled | +80.46% | **+82.4–82.5%** |
+| 3p6 / 6p4 / 11p4 | +64.4 / – / – | **+74.5 / +84.6 / +81.9** |
+| last frame | +73.95% | +74.5% |
+| wall time | 2.88 h | 35 min |
+
+The conditioning fix worked. Three problems remained:
+
+1. **The schedule was never annealed.** `run_train.sh` passed
+   `--max-steps 20000`, so the cosine LR was still 3.8e-4 when early
+   stopping cut the run at step 12000. Rollout had plateaued from about
+   step 5500.
+2. **Promotion was noise-driven.** The EMA score swung by ±3 points between
+   evaluations. The h11-tuned trial112 preset uses `EMA_DECAY=0.98`, which
+   averages over only about 50 steps. EMA weights beat raw weights at every
+   evaluation, by 2–12 points, so more averaging helps.
+3. **One-step overfitting after about 1.6 epochs.** Train TF loss kept
+   falling (0.00662 → 0.00598), but val TF rose after step 1500
+   (0.00636 → 0.00668). Frame-1 gain fell from 34.3% to 27.4%. The val split
+   holds out flow speeds, and 3p6 and 11p4 lie outside the training speed
+   range. Annealing inside the plateau limits the late high-LR drift that
+   feeds this.
+
+What changed:
+
+- `run_train.sh`: h13 gets its own `h13` preset. It is trial112's weight
+  decay, dropout and AR weight, with `EMA_DECAY=0.995` (about a 140-step
+  half-life). That is long enough to average out eval noise and short
+  enough to catch up within the 500-step eval interval; 0.999 could not,
+  per OVERVIEW v7.19.
+- `run_train.sh`: the default `--max-steps` is now 8000 for
+  `h13_next_frame` (20000 for other arms), so the cosine completes inside
+  the plateau. An explicit `--max-steps` or `--set` still wins.
+- `train_production_transformer_deep_dive.py`: the AR memory estimate in
+  the log counts one forward per frame under `next_frame`. It reported 160
+  forwards and 293 GiB, which was wrong but cosmetic.
+
+Next run: `./run_train.sh --gpu 0 --round 700 --max-hours 6`. Judge it
+against r600 with the same audit command and `--checkpoint
+saved_models/r700_h13_next_frame_rollout_best.pt`.

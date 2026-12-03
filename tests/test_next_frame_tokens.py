@@ -211,3 +211,33 @@ def test_default_run_train_arm_is_the_next_frame_recipe():
     assert ov['AR_MODE'] == 'frame_ar' and ov['AR_SEQS'] >= 16 and ov['AR_FRAMES'] >= 16
     cfg = tiny_cfg(**ov)
     T.check_token_target(cfg)
+
+
+def _dry_run(tmp_path, *args):
+    import subprocess
+    for name in ("train_80.h5", "val_80.h5"):
+        (tmp_path / name).write_bytes(b"")
+    r = subprocess.run([os.path.join(_MOD_DIR, 'run_train.sh'), '--dry-run', '--no-wandb',
+                        '--round', '9999', '--data-dir', str(tmp_path), *args],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return next(l for l in r.stdout.splitlines() if l.strip().startswith('command'))
+
+
+@pytest.mark.skipif(not HAVE_DECODER, reason="launcher pre-flight needs the decoder")
+def test_h13_launcher_anneals_within_the_plateau_and_smooths_promotion(tmp_path):
+    # r600: rollout plateaued by ~7k steps, early stop cut a 20k cosine at
+    # LR 3.8e-4, and EMA 0.98 (~50-step window) made promotion noise-driven.
+    cmd = _dry_run(tmp_path)
+    assert '--max-steps 8000' in cmd
+    assert 'EMA_DECAY=0.995' in cmd and 'EMA_DECAY=0.98 ' not in cmd + ' '
+    # an explicit --max-steps / --set still wins
+    cmd = _dry_run(tmp_path, '--max-steps', '12000', '--set', 'EMA_DECAY=0.99')
+    assert '--max-steps 12000' in cmd and cmd.rstrip().endswith('EMA_DECAY=0.99')
+
+
+def test_ar_memory_estimate_counts_one_forward_per_frame_under_next_frame():
+    nf = tiny_cfg(TOKEN_TARGET='next_frame', AR_FRAMES=16)
+    nt = tiny_cfg(TOKEN_TARGET='next_token', AR_FRAMES=16)
+    assert T.ar_retained_forwards(nf) == 16
+    assert T.ar_retained_forwards(nt) == 16 * nt.NUM_X

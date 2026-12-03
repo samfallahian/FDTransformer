@@ -148,6 +148,10 @@ PFD_DATA_DIR=/data/ptv-092026 uv run pytest -q
 
 ## Changelog
 
+### 2026-12-03: no more checkpoint uploads to wandb
+
+- `save_checkpoint()` no longer uploads `.pt` / `_scripted.pt` files as wandb Artifacts, and `_Telemetry.log_artifact()` is gone. Checkpoints are saved locally only. wandb still logs metrics, and checkpoints still record `wandb_run_id` for resume.
+
 ### 2026-12: next-frame rollout fix (`h13_next_frame`, new default)
 
 - Details are in [`docs/ROLLOUT_FIX_2026-12.md`](docs/ROLLOUT_FIX_2026-12.md).

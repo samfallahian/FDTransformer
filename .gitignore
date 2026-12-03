@@ -144,3 +144,6 @@ wandb/
 *.raw.json
 # uv
 .venv/
+.DS_Store
+._.DS_Store
+**/.DS_Store

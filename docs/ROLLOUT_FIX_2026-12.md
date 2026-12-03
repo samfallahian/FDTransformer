@@ -222,3 +222,34 @@ What changed:
 Next run: `./run_train.sh --gpu 0 --round 700 --max-hours 6`. Judge it
 against r600 with the same audit command and `--checkpoint
 saved_models/r700_h13_next_frame_rollout_best.pt`.
+
+## r700 result (2026-12-03): converged, stop tuning
+
+Run: `runs/r700_h13_next_frame_gpu0_20261203_184741`. It ran the full
+8000-step budget (rc=0); there was **no early stop**. It took 25 min.
+
+| | r600 (promoted step 7000) | r700 (promoted step 6000) |
+|---|---|---|
+| param-mean (promotion metric) | +80.33% | +80.16% |
+| frame 1 | +27.4% | **+32.2%** |
+| 3p6 / 6p4 / 11p4 | +74.5 / +84.6 / +81.9 | +74.9 / +85.9 / +79.7 |
+| rollout MSE vs decoded target | ≈9.0e-5 (m/s)² | ≈9.7e-5 (m/s)² |
+
+- The rollout metrics plateau at about +79–80% param-mean from step 2500
+  on, in both runs. The differences between r600 and r700 are inside the
+  ±1–3 point eval noise. The annealed schedule improved one-step accuracy
+  (frame 1 +27 → +32%) but not the long rollout.
+- Train and val one-step losses are about equal (≈0.0065), so the model is
+  not memorising. It has reached what this data and recipe give.
+- The rollout RMSE against decoded targets is ≈0.0098 m/s. The
+  autoencoder's own centroid reconstruction RMSE against raw velocity is
+  0.031 m/s (`docs/auto-encoder-error.md`). The forecast error is already
+  about 3× smaller than the AE error, so further forecaster gains will
+  barely change error against raw truth. The AE is now the bottleneck.
+- The `[done] best_improvement` line reports the highest pooled score seen
+  (step 2500), not the promoted checkpoint. That is a cosmetic label.
+
+Decision: use `saved_models/r700_h13_next_frame_rollout_best.pt` (or r600's;
+they are equivalent). More forecaster hyperparameter runs are not expected
+to help. The remaining levers are the autoencoder's reconstruction error and
+training data that covers the 3p6 and 11p4 speeds.

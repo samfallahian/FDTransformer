@@ -67,6 +67,7 @@ OPTIONAL BEHAVIOUR (all off by default, all parameter-count preserving)
 
 import math
 import os
+from typing import Optional
 
 import torch
 import torch.nn as nn
@@ -157,9 +158,7 @@ class CausalSelfAttention(nn.Module):
         if self.out_proj.bias is not None:
             nn.init.constant_(self.out_proj.bias, 0.0)
 
-    def forward(self, x, mask=None):
-        # `mask` is accepted and ignored for signature compatibility with the
-        # blocks' call sites; causality comes from is_causal=True below.
+    def forward(self, x, mask: Optional[torch.Tensor] = None):
         B, T, C = x.shape
         qkv = F.linear(x, self.in_proj_weight, self.in_proj_bias)
         q, k, v = qkv.chunk(3, dim=-1)
@@ -173,11 +172,19 @@ class CausalSelfAttention(nn.Module):
 
         # q and k always have the same length here (no KV cache), so the
         # is_causal diagonal alignment is the intended one.
-        y = F.scaled_dot_product_attention(
-            q, k, v,
-            dropout_p=self.dropout_p if self.training else 0.0,
-            is_causal=True,
-        )
+        # `mask` (bool, True = may attend) replaces plain token causality only
+        # for TOKEN_TARGET='next_frame' (block-causal over whole frames).
+        if mask is None:
+            y = F.scaled_dot_product_attention(
+                q, k, v,
+                dropout_p=self.dropout_p if self.training else 0.0,
+                is_causal=True,
+            )
+        else:
+            y = F.scaled_dot_product_attention(
+                q, k, v, attn_mask=mask,
+                dropout_p=self.dropout_p if self.training else 0.0,
+            )
         y = y.transpose(1, 2).reshape(B, T, C)
         return self.out_proj(y)
 
@@ -194,7 +201,7 @@ class LegacyLeakyAttention(nn.Module):
         super().__init__()
         self.attn = nn.MultiheadAttention(n_embd, n_head, dropout=dropout, batch_first=True)
 
-    def forward(self, x, mask=None):
+    def forward(self, x, mask: Optional[torch.Tensor] = None):
         out, _ = self.attn(x, x, x, attn_mask=None, is_causal=True, need_weights=False)
         return out
 
@@ -220,7 +227,7 @@ class MultiQueryAttention(nn.Module):
         self.v_proj = nn.Linear(n_embd, self.head_dim, bias=bias)
         self.out_proj = nn.Linear(n_embd, n_embd, bias=bias)
 
-    def forward(self, x, mask=None):
+    def forward(self, x, mask: Optional[torch.Tensor] = None):
         B, T, C = x.shape
         q = self.q_proj(x).view(B, T, self.n_head, self.head_dim).transpose(1, 2)
         k = self.k_proj(x).view(B, T, 1, self.head_dim).transpose(1, 2)
@@ -234,11 +241,19 @@ class MultiQueryAttention(nn.Module):
         k = k.expand(-1, self.n_head, -1, -1)
         v = v.expand(-1, self.n_head, -1, -1)
 
-        y = F.scaled_dot_product_attention(
-            q, k, v,
-            dropout_p=self.dropout_p if self.training else 0.0,
-            is_causal=True,
-        )
+        # `mask` (bool, True = may attend) replaces plain token causality only
+        # for TOKEN_TARGET='next_frame' (block-causal over whole frames).
+        if mask is None:
+            y = F.scaled_dot_product_attention(
+                q, k, v,
+                dropout_p=self.dropout_p if self.training else 0.0,
+                is_causal=True,
+            )
+        else:
+            y = F.scaled_dot_product_attention(
+                q, k, v, attn_mask=mask,
+                dropout_p=self.dropout_p if self.training else 0.0,
+            )
         y = y.transpose(1, 2).reshape(B, T, C)
         return self.out_proj(y)
 
@@ -381,8 +396,8 @@ class Block(nn.Module):
         self.ln2 = nn.LayerNorm(n_embd)
         self.mlp = _build_ffn(n_embd, dropout, use_swiglu, moe_experts, moe_top_k)
 
-    def forward(self, x, mask=None):
-        x = x + self.attn(self.ln1(x))
+    def forward(self, x, mask: Optional[torch.Tensor] = None):
+        x = x + self.attn(self.ln1(x), mask)
         x = x + self.mlp(self.ln2(x))
         return x
 
@@ -412,13 +427,13 @@ class ConvBlock(nn.Module):
         self.ln2 = nn.LayerNorm(n_embd)
         self.mlp = _build_ffn(n_embd, dropout, use_swiglu, moe_experts, moe_top_k)
 
-    def forward(self, x, mask=None):
+    def forward(self, x, mask: Optional[torch.Tensor] = None):
         x_res = x
         h = self.ln1(x)
         h = h.transpose(1, 2)                              # (B, C, T)
         h = F.pad(h, (self.KERNEL_SIZE - 1, 0))            # LEFT pad only -> causal
         h = self.conv(h).transpose(1, 2)                   # (B, T, C)
-        x = x_res + self.attn(h)
+        x = x_res + self.attn(h, mask)
         x = x + self.mlp(self.ln2(x))
         return x
 
@@ -442,6 +457,19 @@ class BaseTransformer(nn.Module):
         self.normalize_features = bool(getattr(config, 'NORMALIZE_FEATURES', False))
         self.use_rope = bool(getattr(config, 'USE_ROPE', False))
         self.attn_impl = getattr(config, 'ATTN_IMPL', 'sdpa')
+        # TOKEN_TARGET='next_frame' (docs/ROLLOUT_FIX_2026-12.md): attention is
+        # block-causal over whole frames and the token at (f, x) predicts the
+        # same x at frame f+1, so teacher forcing conditions on exactly what a
+        # rollout has (whole frames <= f) and a rollout is one forward/frame.
+        # Default 'next_token' is the legacy (t, x) -> next-token model.
+        token_target = str(getattr(config, 'TOKEN_TARGET', 'next_token'))
+        if token_target not in ('next_token', 'next_frame'):
+            raise ValueError(f"TOKEN_TARGET must be 'next_token' or 'next_frame', got {token_target!r}")
+        self.next_frame = token_target == 'next_frame'
+        if self.next_frame and self.predict_delta and self.delta_anchor_kind != 'persistence':
+            raise ValueError("TOKEN_TARGET='next_frame' supports DELTA_ANCHOR='persistence' only")
+        if self.next_frame and self.attn_impl == 'mha_hint':
+            raise ValueError("TOKEN_TARGET='next_frame' needs ATTN_IMPL='sdpa' (mha_hint ignores masks)")
         variant = getattr(config, 'VARIANT', 'base')
         bias = bool(getattr(config, 'BIAS', True))
         dropout = float(getattr(config, 'DROPOUT', 0.0))
@@ -708,8 +736,12 @@ class BaseTransformer(nn.Module):
         if self.time_embeddings is not None:
             h = h + self.time_embeddings(self.time_ids[:T]) + self.space_embeddings(self.space_ids[:T])
 
+        mask: Optional[torch.Tensor] = None
+        if self.next_frame:
+            fid = self.time_ids[:T]
+            mask = fid.unsqueeze(1) >= fid.unsqueeze(0)      # (T, T): key frame <= query frame
         for blk in self.blocks:
-            h = blk(h)
+            h = blk(h, mask)
 
         out = self._head(self.ln_f(h))
         if self.delta_scaled:
@@ -722,7 +754,10 @@ class BaseTransformer(nn.Module):
                 out = out * self.feat_std[:ld] + self.feat_mean[:ld]
 
         if self.predict_delta:
-            if self.delta_anchor_kind == 'ridge' and not force_persistence_anchor:
+            if self.next_frame:
+                # Same x, one frame earlier == the input token itself.
+                out = out + raw_lat
+            elif self.delta_anchor_kind == 'ridge' and not force_persistence_anchor:
                 out = out + self._ridge_anchor(raw_lat)
             else:
                 out = out + self._delta_anchor(raw_lat)

@@ -814,6 +814,12 @@ class Config:
     VARIANT = 'base'           # base | swiglu | mqa | conv
     USE_SWIGLU = False         # set implicitly by VARIANT='swiglu'
     TOKENIZATION = 'token'     # token (NUM_TIME*NUM_X tokens) | frame (NUM_TIME tokens)
+    # Token-mode target (docs/ROLLOUT_FIX_2026-12.md): 'next_token' (legacy:
+    # token t predicts token t+1, so teacher forcing sees the TRUE earlier
+    # stations of the frame being predicted) | 'next_frame' (block-causal over
+    # whole frames; token (f, x) predicts (f+1, x) -- teacher forcing and
+    # rollout condition identically, and a rollout is one forward per frame).
+    TOKEN_TARGET = 'next_token'
     ATTN_IMPL = 'sdpa'         # sdpa (causal by construction) | mha_hint (old, leaky)
     USE_ROPE = False
     PREDICT_DELTA = False
@@ -1561,6 +1567,22 @@ ROUND2_ARMS = {
                                                 "PREDICT_DELTA": True,
                                                 "DELTA_ANCHOR": "persistence",
                                                 "DELTA_SCALE": "delta"}},
+            "h13_next_frame": {"desc": "2026-12 recommended recipe (docs/ROLLOUT_FIX_2026-12.md): "
+                                       "h12's persistence-delta head + TOKEN_TARGET='next_frame' "
+                                       "(block-causal attention over whole frames; token (f, x) "
+                                       "predicts (f+1, x)). Teacher forcing no longer sees the true "
+                                       "earlier stations of the frame it predicts, so training and "
+                                       "rollout condition identically, and a rollout costs one "
+                                       "forward per frame -- which pays for AR training on 16 "
+                                       "sequences x 16 frames. No ridge distillation. Cold start.",
+                               "overrides": {"AR_MODE": "frame_ar", "AR_LOSS_WEIGHT": 1.0,
+                                             "AR_FRAMES": 16, "AR_FRAMES_START": 2,
+                                             "AR_SEQS": 16, "AR_EVERY_N_STEPS": 1,
+                                             "RIDGE_DISTILL_WEIGHT": 0.0,
+                                             "PREDICT_DELTA": True,
+                                             "DELTA_ANCHOR": "persistence",
+                                             "DELTA_SCALE": "delta",
+                                             "TOKEN_TARGET": "next_frame"}},
         },
     },
     # ---------------------------------------------------------------- branch M
@@ -3360,10 +3382,32 @@ def _add_latent_noise(x, std, width, generator=None):
     return x
 
 
+def _next_frame(model):
+    """True for a TOKEN_TARGET='next_frame' token model (also through
+    torch.compile's wrapper)."""
+    inner = getattr(model, '_orig_mod', model)
+    return bool(getattr(inner, 'next_frame', False))
+
+
+def check_token_target(cfg):
+    """Reject training options whose alignment assumes next-token targets."""
+    if str(getattr(cfg, 'TOKEN_TARGET', 'next_token')) != 'next_frame':
+        return
+    if getattr(cfg, 'TOKENIZATION', 'token') != 'token':
+        raise ValueError("TOKEN_TARGET='next_frame' applies to TOKENIZATION='token' only")
+    if float(getattr(cfg, 'RIDGE_DISTILL_WEIGHT', 0.0)) > 0:
+        raise ValueError("TOKEN_TARGET='next_frame' does not support RIDGE_DISTILL_WEIGHT > 0 "
+                         "(ridge_distill_targets() is next-token aligned)")
+    if str(getattr(cfg, 'AR_MODE', 'none')) not in ('none', 'frame_ar'):
+        raise ValueError("TOKEN_TARGET='next_frame' supports AR_MODE 'none' or 'frame_ar' only")
+
+
 def teacher_forced(model, batch, cfg, noise_std=0.0, generator=None):
     """Returns (prediction, target) for the next-step objective.
 
-    Token model: position t predicts token t+1's latents.
+    Token model: position t predicts token t+1's latents (TOKEN_TARGET=
+    'next_token'), or token t+NUM_X -- the same x one frame later -- under
+    TOKEN_TARGET='next_frame'.
     Frame model: position f predicts frame f+1's flattened latents.
     """
     if getattr(model, 'frame_native', False):
@@ -3371,8 +3415,9 @@ def teacher_forced(model, batch, cfg, noise_std=0.0, generator=None):
         width = cfg.NUM_X * cfg.LATENT_DIM
         inp = _add_latent_noise(frames[:, :-1, :], noise_std, width, generator)
         return model(inp), frames[:, 1:, :width]
-    inp = _add_latent_noise(batch[:, :-1, :], noise_std, cfg.LATENT_DIM, generator)
-    return model(inp), batch[:, 1:, :cfg.LATENT_DIM]
+    s = cfg.NUM_X if _next_frame(model) else 1
+    inp = _add_latent_noise(batch[:, :-s, :], noise_std, cfg.LATENT_DIM, generator)
+    return model(inp), batch[:, s:, :cfg.LATENT_DIM]
 
 
 def rollout_frames(model, batch, cfg, ctx_frames=None, n_frames=None):
@@ -3408,6 +3453,21 @@ def rollout_frames(model, batch, cfg, ctx_frames=None, n_frames=None):
         return out.reshape(B, out.shape[1], NX, LD)
 
     ctx_len = ctx_frames * NX
+    if _next_frame(model):
+        # One forward per frame: the last frame's NX outputs ARE the next frame.
+        curr = batch[:, :ctx_len, :]
+        preds = []
+        for _ in range(n_frames):
+            nxt = model(curr)[:, -NX:, :]
+            preds.append(nxt)
+            gi = curr.shape[1]
+            if gi >= batch.shape[1]:
+                break
+            nf = batch[:, gi:gi + NX, :].clone()
+            nf[:, :, :LD] = nxt
+            curr = torch.cat([curr, nf], dim=1)
+        return torch.stack(preds, dim=1)                    # (B, n, NX, LD)
+
     horizon = n_frames * NX
     curr = batch[:, :ctx_len, :]
     preds = []
@@ -3593,6 +3653,22 @@ def frame_ar_loss(model, batch, cfg, generator=None, n_frames_override=None,
     horizon = n_fr * NX
     curr = seqs[:, :ctx_len, :]
     preds = []
+    if _next_frame(model):
+        # Block-causal next-frame model: one forward per frame, exactly
+        # rollout_frames()'s conditioning (ridge_A rejected by
+        # check_token_target()).
+        for i in range(n_fr):
+            nxt = model(curr)[:, -NX:, :]
+            preds.append(nxt)
+            nf = seqs[:, ctx_len + i * NX:ctx_len + (i + 1) * NX, :].clone()
+            nf[:, :, :LD] = _feed_final(nxt, nf[:, :, :LD])
+            curr = torch.cat([curr, nf], dim=1)
+        network_preds = torch.cat(preds, 1)
+        gt_lat = seqs[:, ctx_len:ctx_len + horizon, :LD]
+        gt_loss = centroid_velocity_loss(network_preds, gt_lat, cfg)
+        if lat_w > 0:
+            gt_loss = gt_loss + lat_w * latent_consistency_loss(network_preds, gt_lat, latent_std)
+        return gt_loss
     for i in range(horizon):
         # force_persistence_anchor=True: this call is INSIDE the AR
         # feedback loop -- must never use DELTA_ANCHOR='ridge' here
@@ -3740,6 +3816,9 @@ def sched_sampling_loss(model, batch, cfg, p, generator=None):
     teacher-forced loss. Attacks exposure bias at full batch size, unlike the
     sequential AR loss which can only afford a handful of sequences.
     """
+    if _next_frame(model):
+        raise NotImplementedError("sched_sampling_loss() is next-token aligned; "
+                                  "use AR_MODE='frame_ar' with TOKEN_TARGET='next_frame'")
     frame_native = bool(getattr(model, 'frame_native', False))
     if frame_native:
         frames = seq_to_frames(batch, cfg.NUM_X, cfg.LATENT_DIM)
@@ -5646,6 +5725,7 @@ def train(args, log=print):
             f"std range [{std.min():.4g}, {std.max():.4g}]")
         _mark("feature stats computed")
 
+    check_token_target(Config)
     if getattr(model, "delta_scaled", False):
         dstd = compute_delta_stats(train_ds.data, Config)
         model.set_delta_stats(dstd)

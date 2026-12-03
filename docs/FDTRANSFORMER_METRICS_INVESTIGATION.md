@@ -191,6 +191,14 @@ dashboard without conversion. Pre-`2368b5a` EMA-selected checkpoints may
 still contain live weights; the audit reports missing `weights_source`
 as `legacy_unspecified` rather than claiming those weights are EMA.
 
+## Training follow-up
+
+The training-side diagnosis of the r500 numbers, and the fix (the arm
+`h13_next_frame`, block-causal next-frame tokens), are in
+[`ROLLOUT_FIX_2026-12.md`](ROLLOUT_FIX_2026-12.md). Audit a new checkpoint
+with the command below, passing that checkpoint's path, and compare it with
+r500 using the same fields.
+
 ## One server command after pulling
 
 From the FDTransformer repository root on the server, with the existing

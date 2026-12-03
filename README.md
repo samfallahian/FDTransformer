@@ -62,9 +62,9 @@ wandb is on by default: run `uv run wandb login` once, or set `WANDB_API_KEY`, o
 ./run_train.sh --gpu 1 --detach   # background (survives logout); prints the log path + stop command
 ```
 
-By default, `./run_train.sh` runs arm `h11_ridge_distill` with preset `trial112` (`WEIGHT_DECAY=0.0966…`, `DROPOUT=0.0735…`, `EMA_DECAY=0.98`, `AR_LOSS_WEIGHT=0.683…`) from a **cold start** (random init), with the 2026-11-05 fixes on: the latent-consistency loss, the standardised fp32 output head, and EMA-correct checkpoints. The budget is 20000 steps, with an eval every 500 steps on 256 param-stratified rollout sequences. Promotion uses the per-experiment mean improvement, and early stopping fires after 5000 steps without a new promoted checkpoint, but never before the curricula finish. See [`docs/CHANGES_2026-11-05.md`](docs/CHANGES_2026-11-05.md) for what changed and why, and for the `--set` line that reproduces the old recipe.
+By default, `./run_train.sh` runs arm **`h13_next_frame`** with preset `trial112` (`WEIGHT_DECAY=0.0966…`, `DROPOUT=0.0735…`, `EMA_DECAY=0.98`, `AR_LOSS_WEIGHT=0.683…`) from a **cold start** (random init). The arm uses block-causal next-frame tokens, a persistence-anchored delta head, no ridge distillation, and frame-AR training on 16 sequences × 16 frames. The budget is 20000 steps, with an eval every 500 steps on 256 param-stratified rollout sequences. Promotion uses the per-experiment mean improvement, and early stopping fires after 5000 steps without a new promoted checkpoint, but never before the curricula finish. See [`docs/ROLLOUT_FIX_2026-12.md`](docs/ROLLOUT_FIX_2026-12.md) for why: the r500 evidence, what changed, the server commands, and how to judge the result against r500. The previous (r500) recipe is still available as `--arm h11_ridge_distill`. See [`docs/CHANGES_2026-11-05.md`](docs/CHANGES_2026-11-05.md) for the earlier fixes.
 
-Warm starting is opt-in. `--warm-start` uses `assets/r2_h11_ridge_distill_rollout_best.pt`, and `--warm-start PATH` uses any checkpoint. When warm starting, the launcher also applies a fine-tune schedule so the curricula don't restart (`AR_FRAMES_START=None AR_WEIGHT_WARMUP_FRAC=0 RIDGE_DISTILL_WARMUP_FRAC=0 LEARNING_RATE=3e-4 WARMUP_FRAC=0.01`). Your own `--set` values override it, and `--warm-start-keep-schedule` turns it off.
+Warm starting is opt-in, and h12/h13 refuse it: they must start cold. `--warm-start` uses `assets/r2_h11_ridge_distill_rollout_best.pt`, and `--warm-start PATH` uses any checkpoint. When warm starting, the launcher also applies a fine-tune schedule so the curricula don't restart (`AR_FRAMES_START=None AR_WEIGHT_WARMUP_FRAC=0 RIDGE_DISTILL_WARMUP_FRAC=0 LEARNING_RATE=3e-4 WARMUP_FRAC=0.01`). Your own `--set` values override it, and `--warm-start-keep-schedule` turns it off.
 
 If `saved_models/ridge_frame_map.pt` doesn't exist yet, the launcher first runs the trainer's `--diagnostics-only` pass on the same GPU to fit it. The `h11_ridge_distill` distillation loss needs that map.
 
@@ -147,6 +147,15 @@ PFD_DATA_DIR=/data/ptv-092026 uv run pytest -q
 | `saved_models/old/r1_a3b_delta_ar_rollout_best.pt` (v1.0 winner) | Only the trainer's built-in default `--warm-start` when it's run directly without the launcher. The launcher always passes an explicit path or `--no-warm-start`. |
 
 ## Changelog
+
+### 2026-12: next-frame rollout fix (`h13_next_frame`, new default)
+
+- Details are in [`docs/ROLLOUT_FIX_2026-12.md`](docs/ROLLOUT_FIX_2026-12.md).
+- Problem: in r500, teacher forcing let each token see the true earlier stations of the frame it predicts, while a rollout never has them. As a result, frame 1 lost 28.65% to persistence.
+- New `TOKEN_TARGET='next_frame'`: block-causal attention over whole frames, so training and rollout condition identically and a rollout costs one forward per frame.
+- Persistence-delta head and no ridge distillation.
+- AR training on 16 × 16 frames.
+- Cold start; legacy checkpoints are unaffected.
 
 ### 2026-11-05: first results on the fixed recipe (r500 / r501)
 

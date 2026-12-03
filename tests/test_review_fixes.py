@@ -197,3 +197,167 @@ def test_save_checkpoint_stores_ema_weights_when_promoted_on_ema():
 def test_trainer_defaults_to_cold_start():
     args = T.build_parser().parse_args([])
     assert args.warm_start is None
+
+
+@pytest.mark.skipif(not HAVE_DECODER, reason="needs the frozen GEN3 decoder in assets/")
+def test_centroid_decode_undoes_upstream_velocity_scaling():
+    cfg = tiny_cfg()
+    z = torch.zeros(2, 47, requires_grad=True)
+    dec = torch.jit.load(
+        os.environ.get("PFD_DECODER_PATH") or cfg.DECODER_SCRIPTED_PATH,
+        map_location="cpu").eval()
+    raw = dec.decode(z)[..., 186:189]
+    # LFM:TransformLatent.py and Ordered_040_CorrectScale.py define these
+    # bounds; they are NOT normalisation statistics fitted by the transformer.
+    expected = raw * (0.263599 - (-0.197745)) - 0.197745
+    actual = T.decode_centroid(z, cfg)
+    torch.testing.assert_close(actual, expected)
+    actual.sum().backward()
+    assert z.grad.isfinite().all() and z.grad.abs().sum() > 0
+
+
+@pytest.mark.parametrize("points", ["center", "center_plus_6", "all125", "distance_weighted"])
+@pytest.mark.skipif(not HAVE_DECODER, reason="needs the frozen GEN3 decoder in assets/")
+def test_velocity_units_fix_preserves_training_loss(points):
+    cfg = tiny_cfg(CENTROID_LOSS_POINTS=points)
+    torch.manual_seed(12)
+    pred = torch.randn(2, 47) * 0.02
+    tgt = torch.randn(2, 47) * 0.02
+    dec = T._load_decoder("cpu", cfg)
+    with torch.no_grad():
+        error = (dec(pred) - dec(tgt)).reshape(2, 125, 3)
+        if points == "center":
+            expected = error[:, 62].norm(dim=-1).mean()
+        else:
+            idxs = ([62, *T.CENTROID_NEIGHBOR_TRIPLET_IDXS]
+                    if points == "center_plus_6" else list(range(125)))
+            weights = torch.ones(len(idxs))
+            if points == "all125":
+                weights[62] = cfg.CENTROID_LOSS_CENTER_WEIGHT
+            elif points == "distance_weighted":
+                weights = cfg.CENTROID_LOSS_CENTER_WEIGHT / (
+                    1 + torch.tensor(T.CENTROID_DISTANCES))
+            expected = ((error[:, idxs].norm(dim=-1) * weights).sum(-1)
+                        / weights.sum()).mean()
+        torch.testing.assert_close(T.centroid_velocity_loss(pred, tgt, cfg), expected)
+
+
+@pytest.mark.skipif(not HAVE_DECODER, reason="needs the frozen GEN3 decoder in assets/")
+def test_velocity_units_fix_preserves_spatial_training_penalty():
+    cfg = tiny_cfg(TOKENIZATION="frame", NUM_X=2)
+    torch.manual_seed(19)
+    pred = (torch.randn(2, 2, 47) * 0.02).requires_grad_()
+    raw = T._decode_raw(pred, cfg)[..., 186:189]
+    expected = (raw[:, 1:] - raw[:, :-1]).square().sum(-1).mean()
+    actual = T.spatial_smoothness_loss(pred, cfg)
+    torch.testing.assert_close(actual, expected)
+    actual.backward()
+    assert pred.grad.isfinite().all() and pred.grad.abs().sum() > 0
+
+
+@pytest.mark.skipif(not HAVE_DECODER, reason="needs the frozen GEN3 decoder in assets/")
+def test_rollout_absolute_metrics_match_physical_reference():
+    cfg = tiny_cfg(NUM_TIME=4, NUM_X=2, SEQ_LEN=8, VAL_CONTEXT_STEPS=2,
+                   VAL_ROLLOUT_SEQS=2)
+
+    class Persistence(torch.nn.Module):
+        frame_native = False
+
+        def forward(self, x, force_persistence_anchor=False):
+            lat = x[..., :cfg.LATENT_DIM]
+            return torch.cat([lat[:, :1], lat[:, :-1]], dim=1)
+
+    batch = synth_tokens(cfg, B=2)
+    model = Persistence()
+    dec = T._load_decoder("cpu", cfg)
+    truth = batch[:, 4:, :47].reshape(2, 2, 2, 47)
+    last = batch[:, 2:4, :47].unsqueeze(1).expand_as(truth)
+    with torch.no_grad():
+        error = (dec(last) - dec(truth))[..., 186:189] * 0.461344
+        out = T.evaluate(model, batch, cfg, "cpu", chunk=1)
+    assert out["rollout_mse"] == pytest.approx(error.square().mean().item(), rel=2e-5)
+    assert out["rollout_rmse_mps"] == pytest.approx(error.square().mean().sqrt().item())
+    assert out["rollout_mae_mps"] == pytest.approx(error.abs().mean().item(), rel=2e-5)
+    assert out["rollout_mean_l2_mps"] == pytest.approx(error.norm(dim=-1).mean().item())
+    assert out["rollout_global_l2_mps"] == pytest.approx(
+        error.square().sum(-1).mean().sqrt().item())
+    assert abs(out["improvement_pct"]) < 1e-6
+
+
+@pytest.mark.parametrize("units", [None, "m/s"])
+def test_resume_converts_only_legacy_rollout_metric_units(tmp_path, units):
+    cfg = tiny_cfg()
+    model = MV.get_model(cfg)
+    opt = torch.optim.AdamW(model.parameters())
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda _: 1.0)
+    ck = {
+        "config": vars(cfg),
+        "model_state_dict": model.state_dict(), "step": 12,
+        "best": {"rollout_mse": 0.01, "promoted_rollout_mse": 0.02,
+                 "promoted_score": 75.0, "val_tf_loss": 0.03,
+                 "train_loss": 0.04, "improvement_pct": 80.0},
+    }
+    if units is not None:
+        ck["velocity_metric_units"] = units
+    path = tmp_path / "latest.pt"
+    torch.save(ck, path)
+    step, best, resumed, _, _ = T.load_resume_checkpoint(
+        model, opt, sched, str(path), "cpu", False, {}, log=lambda *_: None)
+    factor = 0.461344 ** 2 if units is None else 1.0
+    assert resumed and step == 12
+    assert best["rollout_mse"] == pytest.approx(0.01 * factor)
+    assert best["promoted_rollout_mse"] == pytest.approx(0.02 * factor)
+    assert best["promoted_score"] == 75.0
+    assert best["val_tf_loss"] == 0.03 and best["train_loss"] == 0.04
+    assert best["improvement_pct"] == 80.0
+
+
+def test_enrichment_writes_physical_velocity_and_units(tmp_path):
+    import h5py
+    import numpy as np
+    from data_prep import enrich_h5_with_velocity as E
+
+    src, dst = tmp_path / "input.h5", tmp_path / "enriched.h5"
+    data = np.zeros((1, 2, 2, 52), dtype="float32")
+    with h5py.File(src, "w") as f:
+        f.create_dataset("data", data=data)
+    E.enrich_one_file(str(src), str(dst),
+                      lambda z: torch.zeros(z.shape[0], 375), torch.device("cpu"),
+                      workers=1)
+    with h5py.File(dst) as f:
+        np.testing.assert_array_equal(f["data"][:], data)
+        np.testing.assert_allclose(f["centroid_velocity"][:], -0.197745)
+        assert f["centroid_velocity"].attrs["units"] == "m/s"
+
+
+@pytest.mark.skipif(not HAVE_DECODER, reason="needs the frozen GEN3 decoder in assets/")
+def test_read_only_checkpoint_audit_uses_saved_config_and_stats(tmp_path):
+    import json
+    import subprocess
+    import h5py
+
+    cfg = tiny_cfg(NUM_TIME=14, SEQ_LEN=140, USE_META_COLS=False,
+                   PREDICT_DELTA=True)
+    model = with_stats(MV.get_model(cfg), cfg)
+    path = tmp_path / "checkpoint.pt"
+    torch.save({"config": vars(cfg), "model_state_dict": model.state_dict(),
+                "weights_source": "ema", "step": 25}, path)
+    data = synth_tokens(cfg, B=3).reshape(3, 14, 10, 52)
+    with h5py.File(tmp_path / "val_80.h5", "w") as f:
+        f.create_dataset("data", data=data.numpy())
+        f.attrs["split_version"] = "synthetic"
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    result = subprocess.run(
+        [sys.executable, os.path.join(_MOD_DIR, "evaluate_checkpoint.py"),
+         "--checkpoint", str(path), "--data-dir", str(tmp_path),
+         "--device", "cpu", "--rollout-seqs", "3", "--batch-size", "2"],
+        capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout[result.stdout.index("{"):])
+    assert report["weights_source"] == "ema"
+    assert report["reference"] == "decoded_target_latents_not_raw_velocity"
+    assert report["use_meta_cols"] is False
+    assert report["validation_rows"] == [0, 1, 2]
+    assert report["metrics"]["rollout_sequences"] == 3
+    assert abs(report["metrics"]["improvement_pct"]) < 1e-4
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before

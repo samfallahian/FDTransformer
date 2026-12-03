@@ -27,6 +27,10 @@ adds a new ``'centroid_velocity'`` dataset of shape
 compression when the source is uncompressed (matches the user's ask: "if we
 don't have compression enabled, then do that please").
 
+Since 2026-12-03, centroid_velocity is explicitly in m/s (units attribute),
+after undoing the AE's upstream scaling. Older enriched files without this
+attribute contain normalized decoded velocities, NOT raw simulation truth.
+
 WHY NOT DECODE INSIDE THE TRAINER?
 ==================================
 The training loss (see the DECODED-CENTROID TRAINING LOSS section in
@@ -125,6 +129,10 @@ V_LABELS = ("vx", "vy", "vz")
 # convention already in the trainer).
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 _REPO_ROOT = os.path.dirname(_THIS_DIR)          # this script lives in data_prep/
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+from ae_contract import velocity_to_mps
+
 DEFAULT_DECODER_PATH = os.path.join(
     _REPO_ROOT, "assets",
     "Model_GEN3_05_AttentionSE_absolute_best_scripted.pt",
@@ -382,6 +390,7 @@ def enrich_one_file(src_path, dst_path, decode_fn, device,
         dst_vel.attrs["slice_start"] = CENTROID_SLICE.start
         dst_vel.attrs["slice_stop"] = CENTROID_SLICE.stop
         dst_vel.attrs["labels"] = np.array(V_LABELS, dtype="S")
+        dst_vel.attrs["units"] = "m/s"
         dst_vel.attrs["decoder"] = os.path.basename(DEFAULT_DECODER_PATH)
         dst_vel.attrs["description"] = (
             "Per-token decoded velocity at the central triplet of the "
@@ -462,7 +471,7 @@ def enrich_one_file(src_path, dst_path, decode_fn, device,
                 device, non_blocking=True).float()                  # (b, ..., 47)
             lead_shape = lat.shape[:-1]                             # (b,) or (b, NT, NX)
             vel375 = decode_fn(lat.reshape(-1, LATENT_DIM))         # (M, 375)
-            centroid = vel375[:, CENTROID_SLICE].reshape(
+            centroid = velocity_to_mps(vel375[:, CENTROID_SLICE]).reshape(
                 *lead_shape, 3)                                     # (b, ..., 3)
             vel_np = centroid.detach().to("cpu").numpy().astype(np.float32)
 

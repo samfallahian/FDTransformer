@@ -2,6 +2,8 @@
 
 A causal transformer that forecasts the evolution of a turbulent wake in the 47-dim latent space of a frozen GEN3 AttentionSE autoencoder. It's scored on how much its 68-frame autoregressive rollout beats a persistence baseline ("freeze the last frame"), measured on decoded centroid velocity (`improvement_pct`).
 
+**Metric correction (2026-12-03):** physical reporting now undoes the AE's upstream velocity scaling. Older absolute decoded errors were in normalized units despite m/s labels; percentage improvements remain valid. The AE reconstruction table uses raw-velocity targets, whereas this trainer uses decoded latent targets. See [`docs/FDTRANSFORMER_METRICS_INVESTIGATION.md`](docs/FDTRANSFORMER_METRICS_INVESTIGATION.md) for the evidence, compatibility, and the single read-only server command to audit an existing checkpoint instead of starting another comparison.
+
 For background, see [`docs/DATA_PIPELINE_WALKTHROUGH.md`](docs/DATA_PIPELINE_WALKTHROUGH.md) for the data format, and [`docs/OVERVIEW.md`](docs/OVERVIEW.md) §81–83 for the handoff notes and current research status. OVERVIEW.md is the full lab notebook. Its file names and paths are historical: they refer to the old `transformer_neurIPS/` layout.
 
 ## Repository layout
@@ -11,6 +13,7 @@ For background, see [`docs/DATA_PIPELINE_WALKTHROUGH.md`](docs/DATA_PIPELINE_WAL
 | `run_train.sh` | **Entry point.** Launches one training run on one GPU you choose. |
 | `train_production_transformer_deep_dive.py` | The trainer: config, arms, data loading, training loop, eval, checkpointing, wandb. |
 | `model_variants.py` | Model architectures (base / swiglu / mqa / conv, token- or frame-tokenized, optional MoE). |
+| `evaluate_checkpoint.py`, `ae_contract.py` | Read-only checkpoint audit and the fixed upstream AE velocity-units contract. |
 | `pyproject.toml`, `uv.lock` | uv environment definition and pinned lock file (PyTorch CUDA 13.0 wheels on Linux). |
 | `assets/` | Frozen decoder and warm-start checkpoint. Copy these in by hand, see [`assets/README.md`](assets/README.md). |
 | `data_prep/` | Scripts that **rebuild** `train_80.h5`/`val_80.h5` from the raw simulation tree, plus `h5_to_raw.py`. Not needed for training. |
@@ -116,6 +119,8 @@ These environment variables pass straight through to the trainer: `PFD_DATA_LOAD
 The best checkpoint is `saved_models/r<round>_<arm>_rollout_best.pt`. It's promoted when the per-experiment mean improvement over persistence (`PROMOTE_METRIC`) beats the previous best and is above 0. When EMA is on, its `model_state_dict` and scripted twin are the **EMA weights** that earned the score; the live weights are in `raw_model_state_dict`, and `weights_source` says which. The trainer also writes `_best.pt` (best teacher-forced `val_tf_loss`), `_train_best.pt`, and `_latest.pt` (live weights plus `ema_state_dict`, about every 10 minutes, with up to 5 archived copies).
 
 Each eval prints the pooled improvement, a per-experiment line with the ridge map's score on the same sequences and the "ceiling captured", and `val latent nMSE` (it should approach the copy-previous-frame reference printed at start-up). Each kind also gets a TorchScript `_scripted.pt` twin. Live status is in `saved_models/r<round>_<arm>_status.json`, and the console log is in `runs/<run_id>/train.log`.
+
+`rollout_mse` is now in (m/s)^2; `rollout_rmse_mps`, `rollout_mae_mps`, `rollout_mean_l2_mps`, and `rollout_global_l2_mps` report distinct physical metrics on those same rows/frames. `train_loss`, `val_tf_loss`, and ridge/AR training losses intentionally remain in the historical AE-normalized velocity units so the recipe and optimizer states do not change. Checkpoint weights remain compatible; legacy resume best-MSE values are converted automatically. Do not mix pre/post-correction absolute MSE values in a plot without conversion.
 
 ### Optional: faster startup
 

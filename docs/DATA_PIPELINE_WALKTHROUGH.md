@@ -7,6 +7,16 @@ Scope: only the pipeline that feeds the model currently being trained
 in this repo — none are illustrative placeholders. See `OVERVIEW.md` for the
 full versioned history this walkthrough is a cross-section of.
 
+**2026-12-03 units correction:** this historical walkthrough omitted the AE's
+upstream velocity normalization. Its 375 outputs are normalized, not m/s.
+`decode_centroid()` now returns `0.461344 * decoded[..., 186:189] - 0.197745`
+in m/s; `centroid_velocity_loss()` deliberately keeps normalized units.
+Both still compare to **decoded target latents**, not raw simulation truth.
+The enriched `centroid_velocity` dataset is also a decoded reconstruction,
+not independent ground truth. See
+[`FDTRANSFORMER_METRICS_INVESTIGATION.md`](FDTRANSFORMER_METRICS_INVESTIGATION.md)
+for the corrected metric interpretation.
+
 ---
 
 ## 1. The big picture
@@ -145,9 +155,10 @@ vector laid out as `[vx_0, vy_0, vz_0, ..., vx_124, vy_124, vz_124]` — the
 velocity at each of 125 points of a 5×5×5 physical cube around that token.
 Index 62 is the cube's **center point** (`dx=dy=dz=0` in the
 `cube_centroid_mapping` layout from §3A) — `decode_centroid()`
-(lines 2143-2169) slices out just `[186:189]`, i.e. `(vx_62, vy_62, vz_62)`.
+(lines 2143-2169 in the historical version) slices out just `[186:189]`,
+i.e. `(vx_62, vy_62, vz_62)`, and now applies the inverse physical scaling.
 `centroid_velocity_loss()` (lines 2186-2204) decodes both the predicted and
-the target latent this way and scores the L2 error between the two
+the target latent and scores the AE-normalized L2 error between the two
 `(vx, vy, vz)` triplets — this is the real training objective for
 `a3b_delta_ar` (this exact wiring was a live bug in earlier arms, fixed at
 `OVERVIEW.md` v3.7/§18: the loss *looked* wired to this target but wasn't).
@@ -212,16 +223,17 @@ encoder's opaque bottleneck). What *is* fully determined without running
 the decoder is the shape of what comes back out:
 
 ```
-decode_centroid(latent)  -->  dec(latent.float())[..., 186:189]
+decode_centroid(latent)  -->  0.461344 * dec(latent.float())[..., 186:189] - 0.197745
 ```
 
 i.e. run this 47-vector through
 `Model_GEN3_05_AttentionSE_absolute_best_scripted.pt`, get a 375-dim
 reconstruction (125 `(vx,vy,vz)` triplets forming a physical 5×5×5 cube
 around this `(t, x, y, z)` point), and take triplet 62 (`slice[186:189]`)
-— the cube's center, i.e. the velocity **at this token's own location**.
-That center-velocity triplet is exactly what `centroid_velocity_loss()`
-scores this token's prediction against.
+— the cube's center, i.e. the reconstructed velocity **at this token's own
+location**. Undoing the fixed upstream scaling gives physical m/s.
+`centroid_velocity_loss()` scores the same triplet before inverse scaling
+to preserve the historical training objective.
 
 ---
 

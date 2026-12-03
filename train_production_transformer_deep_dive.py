@@ -219,6 +219,12 @@ central velocity triplet `(vx, vy, vz)` at index 62 of 125 spatial points
 the decoder into the transformer -- the decoder's parameters are frozen
 (`requires_grad=False`) so nothing in the encoder is trained by this loss.
 
+Units correction (2026-12-03): the AE output is normalized velocity.
+Training losses retain that historical scale; physical reporting applies
+FloatConverter's inverse, u = 0.461344 * decoded - 0.197745. Targets remain
+decoded latents, NOT raw simulation velocities. See
+docs/FDTRANSFORMER_METRICS_INVESTIGATION.md before comparing to AE errors.
+
 The retirement is intentionally auditable: every latent-space error metric
 that was replaced carries a comment block beginning with the sentinel
 `# LATENT-SPACE ERROR RETIRED`. Grep for that string to find every disabled
@@ -252,6 +258,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 from torch.nn import functional as F
+from ae_contract import VELOCITY_RANGE_MPS, velocity_to_mps
 
 try:
     from model_variants import get_model, seq_to_frames, FRAME_META_COLS, moe_aux_loss
@@ -2306,21 +2313,18 @@ def _load_decoder(device, cfg=Config, log=print):
 
 
 def _decode_raw(latent, cfg=Config):
-    """`(..., 47) -> (..., 375)` via the frozen decoder, UNSLICED.
+    """`(..., 47) -> (..., 375)` in AE-normalized velocity units, UNSLICED.
 
     Factored out of `decode_centroid()` so `centroid_velocity_loss()`'s
     wider CENTROID_LOSS_POINTS modes ('center_plus_6'/'all125') can pull
     additional triplets out of the SAME single decode call rather than
-    re-invoking the decoder once per point. `decode_centroid()` itself is
-    unchanged below (still just this call plus its original slice) --
-    every EVAL/rollout/persistence call site goes through
+    re-invoking the decoder once per point. Physical
+    EVAL/rollout/persistence call sites go through
     `decode_centroid()`, never this function directly, so none of them
     are affected by anything CENTROID_LOSS_POINTS selects for training.
 
-    Forces float32 + disables CUDA autocast for just this call -- see
-    `decode_centroid()`'s own docstring (unchanged below) for the full
-    "why" on this guard; identical reasoning applies here since this IS
-    that same decode call, just not yet sliced.
+    Forces float32 and disables CUDA autocast so the small decoded
+    prediction/target differences retain precision.
     """
     dec = _load_decoder(latent.device, cfg)
     with torch.autocast(device_type='cuda', enabled=False):
@@ -2328,7 +2332,7 @@ def _decode_raw(latent, cfg=Config):
 
 
 def decode_centroid(latent, cfg=Config):
-    """`(..., 47) -> (..., 3)` via the frozen decoder, sliced at CENTROID_SLICE.
+    """`(..., 47) -> (..., 3)` physical m/s, sliced at CENTROID_SLICE.
 
     Preserves all leading dimensions (batch, time, etc.) and returns the
     central velocity triplet `(vx, vy, vz)` at index 62 of 125 spatial
@@ -2336,9 +2340,10 @@ def decode_centroid(latent, cfg=Config):
     this file -- deliberately UNAFFECTED by CENTROID_LOSS_POINTS (see
     `centroid_velocity_loss()`), so "improvement_pct"/"rollout_mse" mean
     the exact same thing regardless of what a given arm's TRAINING loss
-    was scored on, keeping every historical result comparable to new ones.
+    was scored on. Pre-2026-12-03 absolute errors need the documented unit
+    conversion before comparison; percentage improvements are unchanged.
     """
-    return _decode_raw(latent, cfg)[..., CENTROID_SLICE]   # (..., 3)
+    return velocity_to_mps(_decode_raw(latent, cfg)[..., CENTROID_SLICE])
 
 
 def to_per_token_latent(t, cfg=Config):
@@ -2369,7 +2374,12 @@ def _gather_triplets(decoded_375, idxs, cfg=Config):
 
 
 def centroid_velocity_loss(pred_latent, tgt_latent, cfg=Config):
-    """Consistent L2-in-velocity-space training loss.
+    """Consistent L2-in-AE-normalized-velocity-space training loss.
+
+    Intentionally retains the historical training scale, including relative
+    weighting against latent consistency and ridge distillation. Physical
+    reporting uses decode_centroid(); changing reporting units must not
+    silently retune the objective or invalidate optimizer states.
 
     Decodes both latents through the frozen GEN3 AttentionSE decoder,
     applies the per-dim weights from `cfg.CENTROID_WEIGHTS`, and returns
@@ -2403,8 +2413,8 @@ def centroid_velocity_loss(pred_latent, tgt_latent, cfg=Config):
     w = None  # set per-branch below; per-axis (vx,vy,vz) weights, applied uniformly across whichever points are selected
 
     if points_mode == 'center':
-        pv = decode_centroid(pred_latent, cfg)               # (..., 3)
-        tv = decode_centroid(tgt_latent, cfg)                # (..., 3)
+        pv = _decode_raw(pred_latent, cfg)[..., CENTROID_SLICE]
+        tv = _decode_raw(tgt_latent, cfg)[..., CENTROID_SLICE]
         w = torch.tensor(getattr(cfg, 'CENTROID_WEIGHTS', (1.0, 1.0, 1.0)),
                          device=pv.device, dtype=pv.dtype)
         err = (pv - tv) * w                                   # (..., 3)
@@ -3673,7 +3683,8 @@ def spatial_smoothness_loss(pred_lat, cfg):
             "per-x-station axis to compare under token tokenization.")
     if pred_lat.shape[-2] < 2:
         return None
-    v = decode_centroid(pred_lat, cfg)                    # (..., NX, 3)
+    # Preserve the historical regularizer scale, like centroid_velocity_loss.
+    v = _decode_raw(pred_lat, cfg)[..., CENTROID_SLICE]    # (..., NX, 3)
     diff = v[..., 1:, :] - v[..., :-1, :]                 # (..., NX-1, 3)
     return diff.pow(2).sum(dim=-1).mean()
 
@@ -3871,6 +3882,7 @@ def evaluate(model, val_data, cfg, device, amp_dtype=None, chunk=32,
     def _zeros():
         return torch.zeros(n_frames, dtype=torch.float64)
     se_model, se_pers, se_ridge = _zeros(), _zeros(), _zeros()
+    ae_model, l2_model = _zeros(), _zeros()
     per = {lab: {"m": _zeros(), "p": _zeros(), "r": _zeros(), "n": 0}
            for lab in dict.fromkeys(labels)}
     frames_scored = n_frames
@@ -3902,7 +3914,10 @@ def evaluate(model, val_data, cfg, device, amp_dtype=None, chunk=32,
         # per-sequence, per-frame squared error, (B, n_frames)
         # .cpu() BEFORE .double(): MPS has no float64.
         e_m = torch.zeros(B, n_frames, dtype=torch.float64)
-        e_m[:, :k] = ((pred_v - true_v[:, :k]) ** 2).mean(dim=(2, 3)).cpu().double()
+        diff = pred_v - true_v[:, :k]
+        e_m[:, :k] = diff.square().mean(dim=(2, 3)).cpu().double()
+        ae_model[:k] += diff.abs().mean(dim=(2, 3)).sum(0).cpu().double()
+        l2_model[:k] += diff.norm(dim=-1).mean(dim=2).sum(0).cpu().double()
         e_p = ((pers_v - true_v) ** 2).mean(dim=(2, 3)).cpu().double()
         if use_ridge:
             ridge_f = ridge_rollout_targets(last_f.reshape(B, NX * LD), ridge_A, cfg,
@@ -3940,6 +3955,8 @@ def evaluate(model, val_data, cfg, device, amp_dtype=None, chunk=32,
         pm = float((acc["m"] / acc["n"])[:frames_scored].mean())
         pp = float((acc["p"] / acc["n"])[:frames_scored].mean())
         extra[f"improvement_pct/{lab}"] = _imp(pm, pp)
+        extra[f"rollout_mse/{lab}"] = pm
+        extra[f"persistence_mse/{lab}"] = pp
         extra[f"rollout_sequences/{lab}"] = acc["n"]
         per_imp.append(extra[f"improvement_pct/{lab}"])
         if use_ridge:
@@ -3967,6 +3984,10 @@ def evaluate(model, val_data, cfg, device, amp_dtype=None, chunk=32,
         "rollout_sequences": rolled,
         "frames_scored": frames_scored,
         "rollout_mse": m_all,
+        "rollout_rmse_mps": math.sqrt(m_all),
+        "rollout_mae_mps": float((ae_model / max(rolled, 1))[:frames_scored].mean()),
+        "rollout_mean_l2_mps": float((l2_model / max(rolled, 1))[:frames_scored].mean()),
+        "rollout_global_l2_mps": math.sqrt(3 * m_all),
         "persistence_mse": p_all,
         "improvement_pct": (p_all - m_all) / (p_all + 1e-12) * 100,
         "improvement_pct_frame1": float(imp_pf[0]),
@@ -4682,6 +4703,8 @@ def save_checkpoint(path, model, optimizer, step, extra, scheduler=None,
         'optimizer_state_dict': optimizer.state_dict() if optimizer is not None else None,
         'scheduler_state_dict': scheduler.state_dict() if scheduler is not None else None,
         'config': config_dict(),
+        'velocity_metric_units': 'm/s',
+        'centroid_loss_units': 'ae_normalized',
     }
     if tel is not None and getattr(tel, "run", None) is not None:
         try:
@@ -5140,7 +5163,19 @@ def load_resume_checkpoint(model, optimizer, scheduler, latest_path, device,
                 group['lr'] = base_lr * scheduler.lr_lambdas[0](step - 1)
             scheduler._last_lr = [g['lr'] for g in optimizer.param_groups]
         if not cross_version:
-            best.update({k: v for k, v in ck.get('best', {}).items()})
+            saved_best = dict(ck.get('best', {}))
+            if ck.get('velocity_metric_units') is None:
+                # Old LFM-updated metrics omitted FloatConverter.unconvert().
+                # Losses remain normalized; only rollout MSE values change.
+                for key in ('rollout_mse', 'promoted_rollout_mse'):
+                    if key in saved_best:
+                        saved_best[key] *= VELOCITY_RANGE_MPS ** 2
+                if ck.get('config', {}).get('PROMOTE_METRIC') == 'rollout_mse':
+                    if 'promoted_score' in saved_best:
+                        saved_best['promoted_score'] *= VELOCITY_RANGE_MPS ** 2
+                log("  [resume] converted legacy rollout MSE best values to "
+                    "(m/s)^2; training losses and percentage scores unchanged")
+            best.update(saved_best)
             # Only a genuine same-shape resume inherits the previous
             # wandb run id -- a cross-version warm-start-in-disguise is
             # a different logical run and must NOT write into the old
@@ -6037,12 +6072,12 @@ def train(args, log=print):
     # Floor = the best CONSTANT predictor, not specifically zeros. Which of the
     # two is lower depends on how far the latents are offset from zero, and using
     # only "zeros" would hand an easy pass to any data with a mean offset.
-    # Gated on `centroid_l2` (decoded velocity L2, m/s) -- the actual quantity
+    # Gated on `centroid_l2` (AE-normalized velocity L2) -- the actual quantity
     # `train_loss` below is minimised on, not the informational latent-space
     # l2norm/mse/huber keys.
     floor = min(nulls["zeros"]["centroid_l2"], nulls["mean"]["centroid_l2"])
     anchor = nulls["previous frame"]["centroid_l2"]
-    log(f"  [floor] trivial predictors on the training objective (centroid velocity L2): "
+    log(f"  [floor] trivial predictors on the training objective (AE-normalized velocity L2): "
         + "  ".join(f"{k}={v['centroid_l2']:.6g}"
                     for k, v in nulls.items() if not k.startswith("_")))
     log(f"  [floor] must beat {floor:.6g} (best constant) to have learned anything, "

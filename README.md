@@ -68,7 +68,7 @@ If `saved_models/ridge_frame_map.pt` doesn't exist yet, the launcher first runs 
 More examples:
 
 ```bash
-# The #1 open research question (OVERVIEW.md §83): drop the (x,y,z,t,param) input columns.
+# Meta-columns A/B (OVERVIEW.md §83). Done 2026-11-05: a tie, see docs/RESULTS_2026-11-05_r500_r501.md
 ./run_train.sh --gpu 0 --round 500 --wandb-group metaAB --set USE_META_COLS=True
 ./run_train.sh --gpu 1 --round 501 --wandb-group metaAB --set USE_META_COLS=False
 
@@ -142,6 +142,10 @@ PFD_DATA_DIR=/data/ptv-092026 uv run pytest -q
 | `saved_models/old/r1_a3b_delta_ar_rollout_best.pt` (v1.0 winner) | Only the trainer's built-in default `--warm-start` when it's run directly without the launcher. The launcher always passes an explicit path or `--no-warm-start`. |
 
 ## Changelog
+
+### 2026-11-05: first results on the fixed recipe (r500 / r501)
+
+- Added [`docs/RESULTS_2026-11-05_r500_r501.md`](docs/RESULTS_2026-11-05_r500_r501.md). The meta-columns A/B is a tie at convergence: param-mean +75.68% (meta on) vs +75.72% (meta off), pooled about +80%, against the ridge map's +39.4% / +72.0% on the same sequences. Open issues: frame1 is still slightly negative, 3p6 trails, and the rollout score plateaus around step 15000. The doc lists the next runs. No code changed.
 
 ### 2026-11-05: review fixes, cold start by default
 

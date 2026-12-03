@@ -97,10 +97,28 @@ stratified rollout sequences, and the same promotion and early stopping.
   - scripted export;
   - the `evaluate_checkpoint.py` audit of a next-frame checkpoint.
 
-A miniature learnable check (CPU, advecting latents, 300 steps, same budget
-for both modes) gave next-token delta +18% pooled / +15% frame 1 vs
-persistence. Next-frame gave +55% / +17%, trained 6× faster, and rolled out
-11× faster. This is a sanity check, not a prediction of the server numbers.
+A miniature learnable check compared both modes at the same budget. Setup:
+- CPU, synthetic advecting latents, 24 frames with 8 context frames;
+- 64-wide two-layer model, 300 steps;
+- both modes use the delta head;
+- results are relative to persistence, on 32 validation sequences.
+
+| Seed | Next-token pooled | Next-token frame 1 | Next-frame pooled | Next-frame frame 1 |
+|---|---|---|---|---|
+| 0 | +18.2% | +14.8% | +55.0% | +17.4% |
+| 1 | +17.0% | +13.5% | +52.2% | +17.4% |
+| 2 | +18.2% | +14.2% | +53.7% | +17.1% |
+
+Next-frame trained about 6× faster (10 s vs 60 s) and rolled out about 11×
+faster.
+
+An earlier, differently configured version of the same toy gave next-token
+−98.8% and next-frame −0.6% pooled. Next-frame still won by far, but it
+did not beat persistence.
+
+Treat this as evidence for the *direction* of the change only. The toy's
+absolute numbers depend on its setup, and they do not predict the server
+results.
 
 ## Compatibility
 

@@ -507,6 +507,16 @@ class BaseTransformer(nn.Module):
         # checkpoint's saved config) on the old raw-output behaviour.
         self.output_normalized = bool(getattr(config, 'OUTPUT_NORMALIZED', False))
 
+        # DELTA_SCALE='delta' (docs/ROLLOUT_FIX_2026-12.md): under PREDICT_DELTA
+        # the head's unit is the typical ONE-FRAME latent change, measured on
+        # the training split, instead of the population std (feat_std), which
+        # is far larger. Persistent only when enabled, so older checkpoints
+        # (no such key) keep loading under strict key checks.
+        self.delta_scaled = (self.predict_delta
+                             and str(getattr(config, 'DELTA_SCALE', 'feat')) == 'delta')
+        self.register_buffer("delta_std", torch.ones(config.LATENT_DIM),
+                             persistent=self.delta_scaled)
+
         if self.predict_delta:
             # Start the network exactly AT persistence rather than at random:
             # a zero head means output == anchor == "same x-location, previous
@@ -565,6 +575,13 @@ class BaseTransformer(nn.Module):
             # would otherwise divide by ~0 and blow the projection up.
             std[std < eps] = 1.0
             self.feat_std.copy_(std)
+
+    def set_delta_stats(self, std, eps=1e-8):
+        """Install the per-latent std of the one-frame change (DELTA_SCALE='delta')."""
+        with torch.no_grad():
+            std = std.to(self.delta_std.device, self.delta_std.dtype).clone()
+            std[std < eps] = 1.0
+            self.delta_std.copy_(std)
 
     # -- delta anchor -------------------------------------------------------
     def _delta_anchor(self, raw_lat):
@@ -695,7 +712,9 @@ class BaseTransformer(nn.Module):
             h = blk(h)
 
         out = self._head(self.ln_f(h))
-        if self.output_normalized:
+        if self.delta_scaled:
+            out = out * self.delta_std
+        elif self.output_normalized:
             ld = self.latent_dim
             if self.predict_delta:
                 out = out * self.feat_std[:ld]
@@ -768,6 +787,8 @@ class FrameTransformer(nn.Module):
         self.frame_dim = config.NUM_X * config.LATENT_DIM
         self.in_dim = self.frame_dim + FRAME_META_COLS
         self.predict_delta = bool(getattr(config, 'PREDICT_DELTA', False))
+        if self.predict_delta and str(getattr(config, 'DELTA_SCALE', 'feat')) == 'delta':
+            raise NotImplementedError("DELTA_SCALE='delta' is implemented for TOKENIZATION='token' only")
         self.normalize_features = bool(getattr(config, 'NORMALIZE_FEATURES', False))
         self.use_rope = bool(getattr(config, 'USE_ROPE', False))
         bias = bool(getattr(config, 'BIAS', True))

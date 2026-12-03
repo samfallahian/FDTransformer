@@ -361,3 +361,69 @@ def test_read_only_checkpoint_audit_uses_saved_config_and_stats(tmp_path):
     assert report["metrics"]["rollout_sequences"] == 3
     assert abs(report["metrics"]["improvement_pct"]) < 1e-4
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+# ------------------------------------------- 2026-12 rollout recipe fix ----
+def _delta_cfg(**over):
+    return tiny_cfg(NUM_TIME=8, SEQ_LEN=80, PREDICT_DELTA=True,
+                    DELTA_ANCHOR="persistence", DELTA_SCALE="delta", **over)
+
+
+def test_delta_model_rolls_out_exact_persistence_at_init():
+    # r500 lost to persistence at frame 1 (-28.7%): its absolute head has
+    # to re-learn a copy of the token NUM_X positions back. The delta head
+    # starts exactly AT persistence, over the whole autoregressive rollout.
+    cfg = _delta_cfg()
+    m = with_stats(MV.get_model(cfg), cfg).eval()
+    m.set_delta_stats(torch.rand(cfg.LATENT_DIM) * 0.01 + 0.001)
+    batch = synth_tokens(cfg, B=2)
+    with torch.no_grad():
+        out = T.rollout_frames(m, batch, cfg, ctx_frames=3, n_frames=5)
+    last_ctx = batch[:, 2 * cfg.NUM_X:3 * cfg.NUM_X, :cfg.LATENT_DIM]
+    torch.testing.assert_close(out, last_ctx[:, None].expand_as(out), rtol=0, atol=0)
+
+
+def test_delta_head_is_scaled_by_one_frame_change_not_population_std():
+    cfg = _delta_cfg()
+    g = torch.Generator().manual_seed(1)
+    base = torch.randn(4, 1, cfg.NUM_X, cfg.LATENT_DIM, generator=g)
+    steps = torch.randn(4, cfg.NUM_TIME - 1, cfg.NUM_X, cfg.LATENT_DIM, generator=g) * 0.003
+    lat = torch.cat([base, base + steps.cumsum(1)], dim=1)
+    data = torch.zeros(4, cfg.NUM_TIME, cfg.NUM_X, cfg.INPUT_DIM)
+    data[..., :cfg.LATENT_DIM] = lat
+    data = data.reshape(4, cfg.SEQ_LEN, cfg.INPUT_DIM)
+    dstd = T.compute_delta_stats(data, cfg)
+    assert dstd.shape == (cfg.LATENT_DIM,)
+    torch.testing.assert_close(dstd, torch.full_like(dstd, 0.003), rtol=0.2, atol=0)
+
+    m = with_stats(MV.get_model(cfg), cfg).eval()
+    m.set_delta_stats(dstd)
+    assert "delta_std" in m.state_dict()
+    with torch.no_grad():
+        m.output_head.bias.fill_(1.0)
+        x = data[:, :40]
+        out = m(x)
+    anchor = m._delta_anchor(x[..., :cfg.LATENT_DIM])
+    torch.testing.assert_close(out - anchor, dstd.expand_as(out), rtol=1e-5, atol=1e-7)
+
+
+def test_legacy_checkpoints_have_no_delta_scale_key():
+    # r500 / evaluate_checkpoint.py reject unexpected state keys.
+    for delta in (False, True):
+        m = MV.get_model(tiny_cfg(PREDICT_DELTA=delta))
+        assert "delta_std" not in m.state_dict()
+
+
+def test_delta_scaled_model_exports_scripted_twin():
+    cfg = _delta_cfg()
+    m = with_stats(MV.get_model(cfg), cfg).eval()
+    m.set_delta_stats(torch.rand(cfg.LATENT_DIM) * 0.01 + 0.001)
+    with torch.no_grad():
+        m.output_head.weight.normal_(0, 0.1)
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "m_scripted.pt")
+        res = T.save_scripted_model(path, m, cfg=cfg, log=lambda *_: None)
+        assert res["roundtrip_ok"], res
+        x = synth_tokens(cfg, B=1)
+        with torch.no_grad():
+            torch.testing.assert_close(torch.jit.load(path)(x), m(x), rtol=1e-4, atol=1e-5)

@@ -6,8 +6,8 @@
 # change any training logic: it only picks the GPU, points the trainer at the
 # data/decoder/warm-start files, runs pre-flight checks, and logs to runs/.
 #
-# Default (2026-11-05, see docs/CHANGES_2026-11-05.md):
-#   arm h11_ridge_distill + "trial112" hyper-parameters, COLD start (random
+# Default (2026-12, see docs/ROLLOUT_FIX_2026-12.md):
+#   arm h12_delta_rollout + "trial112" hyper-parameters, COLD start (random
 #   init), latent-consistency loss on, 20000 steps, eval every 500 steps on
 #   256 param-stratified rollout sequences, early stop after 5000 steps
 #   without a new promoted checkpoint (never before the curricula finish).
@@ -15,6 +15,7 @@
 #
 # Examples
 #   ./run_train.sh                                  # default recipe on GPU 0
+#   ./run_train.sh --arm h11_ridge_distill          # the previous (r500) recipe
 #   ./run_train.sh --gpu 1                          # same, on GPU 1
 #   ./run_train.sh --gpu 1 --round 2 --set USE_META_COLS=False   # meta-cols ablation
 #   ./run_train.sh --warm-start                     # opt-in warm start (assets/ ckpt)
@@ -32,8 +33,8 @@ TRAINER="$HERE/train_production_transformer_deep_dive.py"
 
 # ----------------------------------------------------------------- defaults --
 GPU="${GPU:-0}"
-ARM="h11_ridge_distill"
-PRESET="auto"                      # auto -> trial112 for h11_ridge_distill, else none
+ARM="h12_delta_rollout"
+PRESET="auto"                      # auto -> trial112 for h11/h12, else none
 ROUND="1"
 DATA_DIR="${PFD_DATA_DIR:-/data/ptv-092026}"
 DECODER="${PFD_DECODER_PATH:-$HERE/assets/Model_GEN3_05_AttentionSE_absolute_best_scripted.pt}"
@@ -83,7 +84,7 @@ usage() {
 Options
   --gpu N              GPU index to train on (default: $GPU). Sets CUDA_VISIBLE_DEVICES=N.
   --arm NAME           arm to train (default: $ARM). See --list-arms.
-  --preset NAME        trial112 | none   (default: trial112 for h11_ridge_distill, else none)
+  --preset NAME        trial112 | none   (default: trial112 for h11_ridge_distill/h12_delta_rollout, else none)
   --round N            run tag: checkpoints are saved_models/r<N>_<arm>_*.pt (default: $ROUND).
                        Re-using a round RESUMES from r<N>_<arm>_latest.pt unless --fresh.
   --data-dir DIR       folder holding train_80.h5 / val_80.h5 (default: $DATA_DIR)
@@ -155,6 +156,10 @@ done
 
 [[ "$GPU" =~ ^[0-9]+$ ]] || die "--gpu must be a single GPU index (e.g. 0 or 1), got '$GPU'"
 [[ "$ROUND" =~ ^[0-9]+$ ]] || die "--round must be an integer, got '$ROUND'"
+# h12's delta head (output = previous frame + learned change) has a different
+# meaning from the absolute heads in every existing checkpoint.
+[[ "$ARM" == "h12_delta_rollout" && -n "$WARM_START" ]] && \
+  die "h12_delta_rollout must be cold-started: existing checkpoints have an absolute (non-delta) output head"
 
 # -------------------------------------------------------------- interpreter --
 if [[ -n "${PYTHON:-}" ]]; then
@@ -179,7 +184,7 @@ fi
 
 # ------------------------------------------------------------ build command --
 if [[ "$PRESET" == "auto" ]]; then
-  [[ "$ARM" == "h11_ridge_distill" ]] && PRESET="trial112" || PRESET="none"
+  [[ "$ARM" == "h11_ridge_distill" || "$ARM" == "h12_delta_rollout" ]] && PRESET="trial112" || PRESET="none"
 fi
 case "$PRESET" in
   trial112) PRESET_SETS=("${TRIAL112[@]}") ;;

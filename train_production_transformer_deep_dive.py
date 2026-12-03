@@ -826,6 +826,11 @@ class Config:
     # already-good linear predictor needs less capacity than rediscovering it
     # from scratch. Only takes effect when PREDICT_DELTA is also True.
     DELTA_ANCHOR = 'persistence'
+    # Unit of the PREDICT_DELTA head: 'feat' (legacy) = population latent std
+    # (feat_std); 'delta' = std of the one-frame latent change on the training
+    # split (compute_delta_stats), stored as the model's `delta_std` buffer.
+    # See docs/ROLLOUT_FIX_2026-12.md.
+    DELTA_SCALE = 'feat'
     RIDGE_MAP_PATH = os.path.join(CHECKPOINT_DIR, "ridge_frame_map.pt")
     NORMALIZE_FEATURES = True
     USE_META_COLS = True       # False zeroes the (x, y, z, t, param) input columns
@@ -1540,6 +1545,22 @@ ROUND2_ARMS = {
                                                 "AR_FRAMES": 8, "AR_FRAMES_START": 2,
                                                 "AR_SEQS": 2, "AR_EVERY_N_STEPS": 1,
                                                 "RIDGE_DISTILL_WEIGHT": 0.5}},
+            "h12_delta_rollout": {"desc": "2026-12 fix of r500's audited failure modes "
+                                          "(docs/ROLLOUT_FIX_2026-12.md): (1) persistence-anchored "
+                                          "delta head (PREDICT_DELTA, DELTA_ANCHOR='persistence'), "
+                                          "unit = one-frame latent change (DELTA_SCALE='delta'), so "
+                                          "the model starts exactly at persistence instead of losing "
+                                          "28.7% to it at frame 1; (2) no ridge distillation -- the "
+                                          "teacher is weaker than the model (worse than persistence "
+                                          "on 3p6); (3) AR training horizon 8->16 frames on 8 "
+                                          "sequences instead of 2, against the 68-frame drift.",
+                                  "overrides": {"AR_MODE": "frame_ar", "AR_LOSS_WEIGHT": 1.0,
+                                                "AR_FRAMES": 16, "AR_FRAMES_START": 2,
+                                                "AR_SEQS": 8, "AR_EVERY_N_STEPS": 1,
+                                                "RIDGE_DISTILL_WEIGHT": 0.0,
+                                                "PREDICT_DELTA": True,
+                                                "DELTA_ANCHOR": "persistence",
+                                                "DELTA_SCALE": "delta"}},
         },
     },
     # ---------------------------------------------------------------- branch M
@@ -2966,6 +2987,28 @@ def compute_feature_stats(data, cfg, frame_level, chunk=512, max_seqs=4096):
     mean = s1 / total
     var = (s2 / total - mean * mean).clamp_min(0.0)
     return mean.float(), var.sqrt().float()
+
+
+def compute_delta_stats(data, cfg, chunk=512, max_seqs=4096):
+    """Per-latent std of the one-frame change, latent[t] - latent[t - NUM_X].
+
+    This is exactly the quantity a PREDICT_DELTA token model with the
+    persistence anchor has to predict, so DELTA_SCALE='delta' uses it as the
+    head's unit. Token layout, training split only, float64 on the CPU.
+    """
+    NX, LD = cfg.NUM_X, cfg.LATENT_DIM
+    n = min(data.shape[0], max_seqs)
+    total = 0
+    s1 = torch.zeros(LD, dtype=torch.float64)
+    s2 = torch.zeros_like(s1)
+    for start in range(0, n, chunk):
+        lat = data[start:start + chunk, :, :LD].cpu().double()
+        d = (lat[:, NX:] - lat[:, :-NX]).reshape(-1, LD)
+        s1 += d.sum(0)
+        s2 += (d * d).sum(0)
+        total += d.shape[0]
+    mean = s1 / total
+    return (s2 / total - mean * mean).clamp_min(0.0).sqrt().float()
 
 
 # --------------------------------------------------------------------------- #
@@ -5602,6 +5645,14 @@ def train(args, log=print):
         log(f"  [model] feature stats installed: mean|max|={mean.abs().max():.3f} "
             f"std range [{std.min():.4g}, {std.max():.4g}]")
         _mark("feature stats computed")
+
+    if getattr(model, "delta_scaled", False):
+        dstd = compute_delta_stats(train_ds.data, Config)
+        model.set_delta_stats(dstd)
+        log(f"  [model] delta head unit = one-frame latent change std: "
+            f"range [{dstd.min():.4g}, {dstd.max():.4g}] "
+            f"(median {dstd.median():.4g}; feat_std median "
+            f"{model.feat_std[:Config.LATENT_DIM].median():.4g})")
 
     # -- warm-start (v2.0) --------------------------------------------------
     # Loads the v1.0 rollout-best winner and transfers all shape-compatible

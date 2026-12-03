@@ -4192,52 +4192,6 @@ class _Telemetry:
         except Exception:
             pass
 
-    def log_artifact(self, name, paths, artifact_type="model", metadata=None, log=print):
-        """Best-effort upload of one or more local files as a versioned
-        wandb Artifact. The LOCAL save (`save_checkpoint`'s `torch.save` /
-        `save_scripted_model`) is always the authoritative one and has
-        already completed by the time this is called -- this is purely
-        additive. `wandb.Artifact.add_file` + `run.log_artifact` queues the
-        upload asynchronously (the SDK uploads in the background / at run
-        finish, not synchronously here), so this returns quickly regardless
-        of upload size.
-
-        Logging the same `name` repeatedly (e.g. every time `_latest.pt` is
-        overwritten) creates a new VERSION each time -- a full checkpoint
-        history in wandb for free, without any extra bookkeeping here.
-
-        No-op if wandb is disabled; never raises, matching every other
-        method on this class -- a failed/slow upload must never interrupt
-        or crash an unattended training run.
-        """
-        if self.run is None:
-            return
-        existing = [p for p in paths if p and os.path.exists(p)]
-        if not existing:
-            return
-        # wandb's own JSON encoder for Artifact metadata is stricter than
-        # Python's `json` module: it rejects `inf`/`-inf`/`nan` outright
-        # (`ValueError: Out of range float values are not JSON compliant`)
-        # instead of encoding them as literal `Infinity`/`NaN` tokens.
-        # Several real fields flow through here as those exact sentinels
-        # before anything has ever been promoted yet (e.g.
-        # `best['rollout_mse'] = float('inf')`, see `train()`'s init) --
-        # sanitize rather than let every early checkpoint's upload fail.
-        safe_metadata = {
-            k: (None if isinstance(v, float) and not math.isfinite(v) else v)
-            for k, v in (metadata or {}).items()
-        }
-        try:
-            art = self.wandb.Artifact(name, type=artifact_type, metadata=safe_metadata)
-            for p in existing:
-                art.add_file(p)
-            self.run.log_artifact(art)
-            log(f"  [wandb] queued artifact upload: {name} "
-                f"({len(existing)} file(s), v-next)")
-        except Exception as e:
-            log(f"  [wandb] artifact upload failed for {name} "
-                f"({type(e).__name__}: {e}); local file(s) are unaffected.")
-
 
 # --------------------------------------------------------------------------- #
 # Scheduling
@@ -4777,9 +4731,9 @@ def save_checkpoint(path, model, optimizer, step, extra, scheduler=None,
                     save_scripted=None, cfg=Config, log=print, tel=None,
                     ema_model=None, weights_from_ema=False):
     """Write a state-dict checkpoint (atomically) and, if enabled, a
-    TorchScript companion at `<path without .pt>_scripted.pt`. If `tel` (a
-    `_Telemetry` instance) is given, ALSO attempts to upload both files to
-    wandb as a versioned Artifact once the local writes succeed.
+    TorchScript companion at `<path without .pt>_scripted.pt`. Checkpoints
+    are local-only: nothing is uploaded to wandb (artifact upload removed
+    2026-12-03). `tel` is only used to stamp `wandb_run_id` (see below).
 
     Every completed on-disk write is rainbow-logged with the FULL absolute
     path via `_log_write` so an operator scrolling through a long log can
@@ -4789,13 +4743,6 @@ def save_checkpoint(path, model, optimizer, step, extra, scheduler=None,
     `save_scripted` overrides `Config.SAVE_SCRIPTED_MODELS` for callers that
     want to force the behaviour one way or the other (e.g. the unit test);
     default None means 'obey the config flag'.
-
-    The wandb upload is purely additive and best-effort: the local `.pt`
-    (written above, unconditionally) is always the authoritative artifact.
-    `tel.log_artifact` never raises and never blocks on the actual network
-    transfer (wandb queues it), so passing `tel=None` (the default) or
-    having wandb disabled/unreachable changes nothing about this
-    function's local-disk behavior.
 
     `wandb_run_id` (v6.0) is stamped into the payload whenever `tel` has a
     live run, so a FUTURE resume from THIS file can demand
@@ -4862,13 +4809,7 @@ def save_checkpoint(path, model, optimizer, step, extra, scheduler=None,
                 f"  [scripted] save failed for {os.path.basename(script_path)}"
                 f" ({type(e).__name__}: {e}); state-dict `.pt` was still "
                 f"written and is authoritative.", "yellow"))
-            script_path = None   # don't try to upload a file that doesn't exist
-
-    if tel is not None:
-        artifact_name = os.path.splitext(os.path.basename(path))[0]
-        meta = {"step": step, **{k: v for k, v in extra.items()
-                                 if isinstance(v, (int, float, str, bool))}}
-        tel.log_artifact(artifact_name, [path, script_path], metadata=meta, log=log)
+            script_path = None
 
 
 # --------------------------------------------------------------------------- #

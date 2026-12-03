@@ -122,10 +122,9 @@ by experiment, absolute source step, x/y/z, and cube ordering. It must
 also use the same encoder/decoder checkpoint, physical conversion,
 centroid/full-cube variable selection, validity mask, held-out split,
 forecast horizon, and sample weighting. Preserve the signed errors to
-measure the cross term. The H5 itself lacks absolute-window start-step
-provenance and raw cubes, so this cannot be reconstructed by guessing from
-`t_idx`; `compare_raw_velocity.py` (below) instead recovers it by exact
-source replay.
+measure the cross term. The current H5 lacks absolute-window start-step
+provenance and raw cubes, so this cannot be reconstructed reliably by
+guessing from `t_idx`.
 
 The supplied AE table samples approximately 1000 tokens per experiment
 across ten experiments; live rollout uses up to 255 sequences (85 per
@@ -217,86 +216,9 @@ weight source, split, horizon and explicit reference/units. Its
 teacher-forced metrics cover **selected rows only**, unlike the trainer's
 whole-validation pass. That scope is included in the report.
 
-## Raw-velocity comparison (server script)
-
-`compare_raw_velocity.py` answers "how far is the r500 forecast from the
-**raw** velocity?" without retraining or another A/B run. It reuses the
-`evaluate_checkpoint.py` loader, row selection (85 each of 11p4/6p4/3p6
-for budget 256), rollout and physical decoder. Run it from the repository
-root on the server after pulling:
-
-```bash
-uv run --extra data-prep python compare_raw_velocity.py --checkpoint saved_models/r500_h11_ridge_distill_rollout_best.pt --data-dir /data/ptv-092026 --decoder assets/Model_GEN3_05_AttentionSE_absolute_best_scripted.pt --device cuda:0 --rollout-seqs 256 --batch-size 32 --workers 8 --output r500_raw_velocity_comparison.json
-```
-
-If the `source_root` attribute stored in `val_80.h5` does not exist on the
-server, the script stops before scoring and asks for `--source-root`. Add
-`--source-root <path to Final_Cubed_OG_Data_wLatent>` and pass the tree
-that `val_80.h5` was built from, i.e. `<root>/<experiment>/<step:04d>.pkl.gz`
-from `Ordered_200`. `--extra data-prep` installs pandas for reading pickles.
-
-**How the raw truth is matched.**
-- Each H5 row was assembled by `data_prep/prepare_data.py` from experiment
-  `param`, station line `(y, z)` and a start step on the fixed grid
-  `w * 80 + 1`. It checks the H5's x stations, constant y/z/param and
-  `t_idx`.
-- It replays every grid start through the builder's exact extraction rule.
-  A row is recovered only if exactly one start reproduces all
-  80 x 10 x 47 float32 latents bit-for-bit.
-- Otherwise the row is rejected (`no_exact_source_window`,
-  `ambiguous_source_windows:[...]`, `h5_metadata_inconsistent:*`) and
-  excluded from every score. If nothing is recovered it exits nonzero.
-- Source pickles are checked for 47 latents, `time == step`, unique
-  `(x, y, z)`, cube triplet 62 (columns 186:189) equal to the row's own
-  `vx/vy/vz`, and `original_v*` equal to `0.461344 * v - 0.197745`
-  within 1e-6 m/s.
-- Raw truth is `original_vx/vy/vz` (or inverse-scaled `vx/vy/vz` when absent);
-  `raw_truth` in the report says which.
-- Raw values never enter the model. It rolls out from the 12 observed context
-  latents exactly as in `evaluate()`.
-
-**Scores**, in m/s per centroid component on one common support:
-a token counts only where both the raw future value and the same station's
-raw last-context value exist. Each comparison has MSE, RMSE, MAE and mean L2:
-- `model_vs_raw`: the forecast against raw truth. This is the headline.
-- `persistence_raw_vs_raw`: the last **raw** context observation.
-- `persistence_decoded_vs_raw`: the decoded last observed **latent**.
-- `ae_reconstruction_vs_raw`: the decoded true target latent. This is the
-  AE error for these exact windows.
-- `model_vs_decoded_target`: the trainer's metric.
-  `reconciliation.model_vs_decoded_target_mse_all_recovered_tokens` should
-  equal `evaluate_checkpoint`'s `rollout_mse` (9.922e-5 for r500) when
-  `recovery.rejected == 0`.
-- `decomposition`: `forecast_mse_f + ae_mse_a + cross_term`, with
-  `cross_term = 2 mean(f a)`, reproduces `model_vs_raw` MSE.
-  `identity_residual` is about 0.
-  - A negative cross term means the forecast partly cancels AE bias.
-  - A positive one means the errors compound.
-- Results are given `overall`, at `frame_1`, by `per_experiment`, and
-  `per_frame` over 68 horizons. `improvement_pct_vs_*` are relative to the
-  two persistence baselines on the same tokens.
-- `rows` gives each H5 row index, experiment, y, z, start/end step and
-  first/last source file, or the rejection reason.
-
-**Side effects and cost.**
-- The script only reads the checkpoint, decoder, H5 and pickles. It does
-  not train or touch the A/B experiment.
-- JSON goes to stdout. `--output` is written only if the file does not
-  already exist; otherwise the script refuses.
-- It reads about 15 start files per experiment, plus the full 80-step
-  windows of the candidates, at most about 1200 pickles per experiment.
-  `--workers` parallelizes the reads.
-
-**Limits.**
-- No fresh-cohort fallback. If the pickles were regenerated with a different
-  encoder or edited after `val_80.h5` was built, rows are rejected rather
-  than approximated. Rebuilding or choosing a new cohort is a separate
-  decision.
-- Only centroid (3 components) is scored, not the full 375-component cube.
-
 ## Local validation and remaining limits
 
-The full suite passes: **36 passed, 4 skipped** (five existing
+The full existing suite passes: **28 passed, 4 skipped** (five existing
 PyTorch warnings). Failing-before regressions reproduced the wrong
 physical decode, the
 4.6984028x MSE overstatement, normalized enrichment, and unmigrated legacy
@@ -323,16 +245,7 @@ A separate synthetic raw-cube encode/decode had centroid RMSE `0.013213`
 m/s while identical latent predictions scored zero, illustrating the
 reference mismatch directly.
 
-`tests/test_raw_velocity_compare.py` builds windows with the real
-`prepare_data.extract_from_file`, and checks:
-- bit-exact recovery;
-- rejection of missing, ambiguous and inconsistent rows, and of unit,
-  cube-center, time and duplicate violations;
-- the physical metrics and exact decomposition;
-- a CLI subprocess smoke whose decoded-target MSE equals
-  `evaluate_checkpoint`'s, with unchanged inputs and refusal to overwrite.
-
-No real train/validation H5, server source tree, baseline CSV artifacts,
+No real train/validation H5, raw cube/step mapping, baseline CSV artifacts,
 or CUDA device was available locally. Consequently this investigation
 cannot verify the AE table's sample alignment, quantify production
 forecast error against raw truth, establish a new real-data score, or

@@ -77,6 +77,62 @@ but unavailable. On GPU/MPS, latent precompute defaults to one worker so a singl
 accelerator is not filled with multiple model copies; override with `--workers`
 only when the server has enough accelerator memory or multiple devices.
 
+## Check Existing Outputs
+
+From the repository root, install the project dependencies and run:
+
+```bash
+OG_DATA_CONFIG=/path/to/pipeline_config.json python unit_tests/test_og_data_prep_output.py
+OG_DATA_CONFIG=/path/to/pipeline_config.json OG_DATA_STAGE=cube python unit_tests/test_og_data_prep_output.py
+```
+
+Omit `OG_DATA_CONFIG` to use `og_data_prep/pipeline_config.json`. The first
+command checks the final latent files; the second checks cube files without
+requiring the optional latent stage. Missing directories or files fail the test.
+It checks each discovered case for time steps 1–1200, compares output paths
+with the preceding stage when available, and validates every file's schema,
+feature ordering, finite numeric values, time, and unique centroid coordinates.
+Pickle files must come from a trusted source; loading them can execute code.
+
+These are structural checks, not a comparison with freshly generated data: they
+do not prove scaling, neighbor values, or latent model outputs are correct.
+If upstream files are unavailable, entirely missing cases cannot be detected.
+The autoencoder training and validation arrays are not checked.
+
+## Cube integrity checks
+
+The two dataset-wide checks that may take hours can be run separately from the
+project root with the local validation environment:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python -m unittest -v unit_tests.test_og_cube_integrity.TestExistingCubeIntegrity.test_existing_data
+PYTHONDONTWRITEBYTECODE=1 OG_DATA_STAGE=latent .venv-og-validation/bin/python -m unittest -v unit_tests.test_og_data_prep_output.TestOGDataPrepOutput.test_existing_outputs
+```
+
+They show file progress, elapsed time and ETA with `tqdm`; status and errors
+are colored in an interactive terminal. They read the configured data and do
+not modify it. Redirected output is uncolored. ETA may vary substantially.
+
+Stage 060 fails with `MISSING DATA FOR CUBE CREATION, check source velocity and
+positional data for consistency.` when a mapped neighbor is absent. Existing
+output can be checked separately (these commands read trusted pickle files):
+
+```bash
+python -m unittest unit_tests.test_og_cube_integrity.TestExistingCubeIntegrity.test_existing_data
+python -m unittest unit_tests.test_og_cube_integrity.TestExistingCubeIntegrity.test_three_independent_cubes
+```
+
+The first command scans all latent files for zero velocity triplets and checks
+them against the mapped coordinates in the corresponding time-separated source;
+genuine zero velocities are allowed. It may take a long time. It cannot prove
+whether a zero was substituted if the source itself contains the same zero, and
+does not check nonzero values. The second uses a fixed random seed to choose
+three source files and one centroid per file, reconstructs the cube from the
+source coordinate grid without the mapping, and compares all 375 values exactly
+with both the intermediate cube and latent file. The selected intermediate and
+latent files must already exist. Neither test verifies the scaling or latent
+features themselves. Use `OG_DATA_CONFIG` to select a different configuration.
+
 ## Stage Summary
 
 - `Ordered_010_DetermineHealth.py` checks time-step coverage and row-count consistency.

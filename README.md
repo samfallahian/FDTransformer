@@ -131,3 +131,39 @@ PyTorch, NumPy/Pandas/SciPy, HDF5 support, plotting/reporting utilities, WandB,
 and PySINDy/scikit-learn for physics recovery. It intentionally avoids storing a
 full environment freeze so transitive dependencies can resolve cleanly for each
 platform.
+
+## Version Notes
+
+### 2026-12-10 — OG data validation and compression investigation
+
+- Added read-only checks in `unit_tests/` for the expected cube and latent
+  output schemas and time-step coverage, to help determine whether OG data prep
+  needs to be rerun. Set the data root in `og_data_prep/pipeline_config.json`
+  to `/Users/kkreth/PycharmProjects/data` and created `.venv-og-validation`
+  with the pinned NumPy and pandas versions. All 12,000 existing latent files
+  passed structural checks across ten cases and 1,200 time steps each; this
+  alone does not establish numerical correctness.
+- Updated cube creation to fail with `MISSING DATA FOR CUBE CREATION, check
+  source velocity and positional data for consistency.` when a mapped neighbor
+  is missing, rather than silently filling its velocities with zeros. Added
+  tests for missing neighbors, legitimate zero velocities, and error propagation.
+- Added source-based checks for historical zero padding and independent cube
+  reconstruction. Generated four intermediate cube files; three seeded samples
+  matched their source-derived cubes and existing latent values exactly, and
+  passed the zero-padding checks. Nine focused tests passed. Subsequently, the
+  exhaustive source-based zero-neighbor scan and latent structural scan both
+  passed across all 12,000 files, taking approximately 95 and 96 minutes,
+  respectively. These checks do not establish numerical correctness for every
+  cube; independent reconstruction covered three samples. See
+  `og_data_prep/README.md` for usage and limitations.
+- Investigated generating all 12,000 intermediate files to enable broader
+  comparison. An initial gzip-based estimate was about 412 GiB versus 386 GiB
+  available, so full generation was not attempted. The intermediates are used
+  to build autoencoder datasets and to produce latent-enriched outputs.
+- Added `performance_experiments/` to benchmark lossless compression on three
+  randomly selected files from the four available intermediates. All 18 codec
+  round trips matched by SHA-256. Four-thread `zstd` level 6 averaged 0.187 s
+  per file and projected about 166 GiB for 12,000 files, compared with about
+  404 GiB for the sampled existing gzip files. These estimates are uncertain
+  because the sample is small; the pipeline still uses gzip and has not been
+  changed to use `zstd`. See `performance_experiments/README.md` for details.

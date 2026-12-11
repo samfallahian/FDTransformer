@@ -1,0 +1,123 @@
+{
+  "seed": 20261210,
+  "available_files": 4,
+  "input_root": "/Users/kkreth/PycharmProjects/data/Final_Cubed_OG_Data",
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "cpu_count": 14,
+  "samples": [
+    {
+      "file": "6p6/0733.pkl.gz",
+      "original_gzip_bytes": 35958678,
+      "raw_bytes": 80414279,
+      "sha256": "ca6bd962eb67ab61f7240b4fd5b420d74e686fa57b49011019d5409817ef7d92",
+      "codecs": {
+        "gzip-6": {
+          "bytes": 37017889,
+          "compress_seconds": 3.9692829590057954,
+          "decompress_seconds": 0.12776004199986346
+        },
+        "gzip-9": {
+          "bytes": 35958669,
+          "compress_seconds": 43.14653116700356,
+          "decompress_seconds": 0.12625095798284747
+        },
+        "zstd-1-t4": {
+          "bytes": 38028249,
+          "compress_seconds": 0.2620407079812139,
+          "decompress_seconds": 0.09251112502533942
+        },
+        "zstd-3-t4": {
+          "bytes": 21034607,
+          "compress_seconds": 0.07062112499261275,
+          "decompress_seconds": 0.08179220900638029
+        },
+        "zstd-6-t4": {
+          "bytes": 14852080,
+          "compress_seconds": 0.1976594580046367,
+          "decompress_seconds": 0.08502575001330115
+        },
+        "lz4-1": {
+          "bytes": 53017065,
+          "compress_seconds": 0.09870870801387355,
+          "decompress_seconds": 0.045794624980771914
+        }
+      }
+    },
+    {
+      "file": "5p2/0129.pkl.gz",
+      "original_gzip_bytes": 35756073,
+      "raw_bytes": 80414279,
+      "sha256": "00bd461d4af2eb50d8e1216ae2dbde9f182cf9d8dc8d944a6b57f3665e202d6a",
+      "codecs": {
+        "gzip-6": {
+          "bytes": 36824928,
+          "compress_seconds": 3.75856258298154,
+          "decompress_seconds": 0.13036295797792263
+        },
+        "gzip-9": {
+          "bytes": 35756064,
+          "compress_seconds": 44.17516745798639,
+          "decompress_seconds": 0.1313186249753926
+        },
+        "zstd-1-t4": {
+          "bytes": 37480393,
+          "compress_seconds": 0.052009290986461565,
+          "decompress_seconds": 0.09303679200820625
+        },
+        "zstd-3-t4": {
+          "bytes": 20568278,
+          "compress_seconds": 0.07023537502391264,
+          "decompress_seconds": 0.08037824998609722
+        },
+        "zstd-6-t4": {
+          "bytes": 14640437,
+          "compress_seconds": 0.2070594590040855,
+          "decompress_seconds": 0.08362887499970384
+        },
+        "lz4-1": {
+          "bytes": 52743080,
+          "compress_seconds": 0.04616649998934008,
+          "decompress_seconds": 0.04929458297556266
+        }
+      }
+    },
+    {
+      "file": "7p2/0677.pkl.gz",
+      "original_gzip_bytes": 36847030,
+      "raw_bytes": 80414279,
+      "sha256": "a59d5fa0eabe531750390316a9b291012325a241553a493d9e4047209a597f75",
+      "codecs": {
+        "gzip-6": {
+          "bytes": 37733798,
+          "compress_seconds": 3.7877163749944884,
+          "decompress_seconds": 0.1293991249985993
+        },
+        "gzip-9": {
+          "bytes": 36847021,
+          "compress_seconds": 42.80441033298848,
+          "decompress_seconds": 0.12505212501855567
+        },
+        "zstd-1-t4": {
+          "bytes": 39090679,
+          "compress_seconds": 0.05116312499740161,
+          "decompress_seconds": 0.09150633399258368
+        },
+        "zstd-3-t4": {
+          "bytes": 21449135,
+          "compress_seconds": 0.06904125001165085,
+          "decompress_seconds": 0.07740695800748654
+        },
+        "zstd-6-t4": {
+          "bytes": 15065756,
+          "compress_seconds": 0.15731170799699612,
+          "decompress_seconds": 0.06384591700043529
+        },
+        "lz4-1": {
+          "bytes": 54008173,
+          "compress_seconds": 0.04109275000519119,
+          "decompress_seconds": 0.04553412497625686
+        }
+      }
+    }
+  ]
+}

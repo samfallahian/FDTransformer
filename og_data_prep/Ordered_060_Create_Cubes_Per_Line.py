@@ -18,7 +18,7 @@ Flow:
          a. Build fast lookup dictionaries for vx, vy, vz.
          b. For each centroid row:
             - Identify its 124 neighbors' (x,y,z).
-            - Retrieve their velocities (default 0.0 if missing).
+            - Retrieve their velocities; fail if a neighbor is missing.
          c. Flatten these into 375 velocity columns (125 points * 3 components).
          d. Concatenate with original metadata.
                    |
@@ -44,6 +44,9 @@ from pipeline_config import add_config_argument, resolve_path
 # Globals for workers to avoid re-loading/serializing large data for every file
 G_MAP_DF = None
 G_NEIGHBOR_PREFIXES = None
+
+class MissingNeighborError(ValueError):
+    pass
 
 def init_worker(map_path):
     """
@@ -101,10 +104,18 @@ def process_file_task(input_file, output_file):
             
             coords = list(zip(nbr_x, nbr_y, nbr_z))
             
-            # Map coordinates to velocities. Default to 0.0 if neighbor is missing
-            new_cols[f"velocity_{prefix}_x"] = [lookup_vx.get(c, 0.0) for c in coords]
-            new_cols[f"velocity_{prefix}_y"] = [lookup_vy.get(c, 0.0) for c in coords]
-            new_cols[f"velocity_{prefix}_z"] = [lookup_vz.get(c, 0.0) for c in coords]
+            for i, coord in enumerate(coords):
+                if coord not in lookup_vx:
+                    centroid = tuple(merged_df[['centroid_x', 'centroid_y', 'centroid_z']].iloc[i].tolist())
+                    neighbor = tuple(int(value) for value in coord)
+                    raise MissingNeighborError(
+                        "MISSING DATA FOR CUBE CREATION, check source velocity and positional data for consistency. "
+                        f"Missing neighbor {neighbor} for centroid {centroid} in {input_file}"
+                    )
+
+            new_cols[f"velocity_{prefix}_x"] = [lookup_vx[c] for c in coords]
+            new_cols[f"velocity_{prefix}_y"] = [lookup_vy[c] for c in coords]
+            new_cols[f"velocity_{prefix}_z"] = [lookup_vz[c] for c in coords]
             
         # Combine everything
         new_df = pd.DataFrame(new_cols, index=merged_df.index)
@@ -114,8 +125,10 @@ def process_file_task(input_file, output_file):
         os.makedirs(os.path.dirname(output_file), exist_ok=True)
         final_df.to_pickle(output_file, compression='gzip')
         return True
+    except MissingNeighborError:
+        raise
     except Exception as e:
-        return f"Error processing {input_file}: {e}"
+        raise RuntimeError(f"Error processing {input_file}: {e}") from e
 
 def main():
     parser = argparse.ArgumentParser(description="Create cubes per line by gathering neighbor velocities.")
@@ -169,9 +182,8 @@ def main():
     # Run in parallel using ProcessPoolExecutor
     # Using initializer to load the large map file once per process instead of serializing it thousands of times
     results_count = 0
-    errors = []
-    
-    with ProcessPoolExecutor(max_workers=args.workers, initializer=init_worker, initargs=(map_path,)) as executor:
+    executor = ProcessPoolExecutor(max_workers=args.workers, initializer=init_worker, initargs=(map_path,))
+    try:
         # Submit all tasks
         futures = {executor.submit(process_file_task, t[0], t[1]): t for t in tasks}
         
@@ -180,15 +192,14 @@ def main():
             result = future.result()
             if result is True:
                 results_count += 1
-            else:
-                errors.append(result)
+    except BaseException:
+        executor.shutdown(wait=False, cancel_futures=True)
+        raise
+    else:
+        executor.shutdown(wait=True)
     
     elapsed = time.time() - start_time
     print(f"\nCompleted {results_count} files in {elapsed:.2f} seconds.")
-    if errors:
-        print(f"Encountered {len(errors)} errors during processing.")
-        for err in errors[:5]: # Show first 5 errors
-            print(err)
 
 if __name__ == "__main__":
     main()

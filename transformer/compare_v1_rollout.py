@@ -25,6 +25,7 @@ from transformer.compare_v1_baselines import (
 
 CONTEXT = 60
 HORIZONS = 20
+FRAMES = 80
 METHODS = ("autoregressive_v1", "fixed_persistence")
 SCORED_METHODS = METHODS + ("decoded_target",)
 
@@ -35,17 +36,18 @@ def rollout(model, context, horizons=20, max_tokens=None):
     max_tokens permits a partial-frame model smoke test; normal runs generate
     all 26 tokens per horizon. Relative time follows the dataset's 0..79 grid.
     """
-    if context.ndim != 4 or context.shape[1:] != (CONTEXT, NUM_X, INPUT_DIM):
-        raise ValueError("Expected context shape (N,60,26,52)")
-    if not 1 <= horizons <= HORIZONS or context.shape[0] == 0:
+    if context.ndim != 4 or context.shape[2:] != (NUM_X, INPUT_DIM):
+        raise ValueError("Expected context shape (N,context_frames,26,52)")
+    context_frames = context.shape[1]
+    if not 1 <= context_frames < FRAMES or not 1 <= horizons <= FRAMES - context_frames or context.shape[0] == 0:
         raise ValueError("Invalid rollout horizon or empty batch")
     if not torch.isfinite(context).all().item():
         raise ValueError("Non-finite context")
-    times = torch.arange(CONTEXT, device=context.device, dtype=context.dtype)
+    times = torch.arange(context_frames, device=context.device, dtype=context.dtype)
     if not torch.allclose(context[:, :, :, 50], times[None, :, None].expand(context.shape[0], -1, NUM_X)):
-        raise ValueError("Context relative time must follow the 0..59 window grid")
+        raise ValueError("Context relative time must follow the window grid starting at 0")
     fixed = context[:, -1, :, LATENT_DIM:].clone()
-    if not torch.allclose(context[:, :, :, 47:50], context[:, -1:, :, 47:50].expand(-1, CONTEXT, -1, -1)) or not torch.allclose(context[:, :, :, 51], context[:, -1:, :, 51].expand(-1, CONTEXT, -1)):
+    if not torch.allclose(context[:, :, :, 47:50], context[:, -1:, :, 47:50].expand(-1, context_frames, -1, -1)) or not torch.allclose(context[:, :, :, 51], context[:, -1:, :, 51].expand(-1, context_frames, -1)):
         raise ValueError("Context coordinates and parameter must be fixed across frames")
     count = horizons * NUM_X if max_tokens is None else max_tokens
     if not 1 <= count <= horizons * NUM_X:
@@ -60,7 +62,7 @@ def rollout(model, context, horizons=20, max_tokens=None):
         if not torch.isfinite(latent).all().item():
             raise ValueError("Non-finite predicted latent")
         metadata = fixed[:, i % NUM_X, :].clone()
-        metadata[:, 3] = CONTEXT + i // NUM_X
+        metadata[:, 3] = context_frames + i // NUM_X
         seq = torch.cat((seq, torch.cat((latent, metadata), dim=-1).unsqueeze(1)), dim=1)
         predicted.append(latent)
     return torch.stack(predicted, dim=1)
@@ -104,11 +106,12 @@ def main(argv=None):
     parser.add_argument("--samples", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--batch-size", type=int, default=1)
-    parser.add_argument("--horizons", type=int, default=20, help="Forecast frames (1..20); shorter runs are for smoke tests")
+    parser.add_argument("--context-frames", type=int, default=CONTEXT, help="Observed frames (1..79; default 60)")
+    parser.add_argument("--horizons", type=int, default=HORIZONS, help="Forecast frames (default 20); context plus horizons must fit 80 frames")
     parser.add_argument("--device", choices=("cpu", "cuda", "mps"), default="cpu")
     args = parser.parse_args(argv)
-    if args.batch_size < 1 or not 1 <= args.horizons <= HORIZONS:
-        raise ValueError("batch-size must be positive and horizons must be 1..20")
+    if args.batch_size < 1 or not 1 <= args.context_frames < FRAMES or not 1 <= args.horizons <= FRAMES - args.context_frames:
+        raise ValueError("batch-size must be positive; context and horizons must be positive and fit 80 frames")
     inputs = [args.eval_h5, args.transformer_checkpoint, args.decoder]
     for path in inputs:
         if not path.is_file():
@@ -139,15 +142,15 @@ def main(argv=None):
                 final_orig = np.asarray(f["originals"][selected], dtype=np.float32)
                 if not np.array_equal(all_orig[:, -1], final_orig):
                     raise ValueError("Final-frame originals disagree with originals_all_frames")
-                orig = all_orig[:, CONTEXT:CONTEXT + args.horizons]
+                orig = all_orig[:, args.context_frames:args.context_frames + args.horizons]
                 if not np.isfinite(data).all() or not np.isfinite(orig).all():
                     raise ValueError(f"Non-finite data in rows {selected.tolist()}")
                 batch = torch.from_numpy(data).to(args.device)
-                latent = rollout(model, batch[:, :CONTEXT], args.horizons)
+                latent = rollout(model, batch[:, :args.context_frames], args.horizons)
                 b = len(selected)
                 pred.append(decode(ae, latent.reshape(b * args.horizons, NUM_X, LATENT_DIM), converter).reshape(b, args.horizons, NUM_X, 3))
-                target.append(decode(ae, batch[:, CONTEXT:CONTEXT + args.horizons, :, :LATENT_DIM].reshape(b * args.horizons, NUM_X, LATENT_DIM), converter).reshape(b, args.horizons, NUM_X, 3))
-                persistence.append(decode(ae, batch[:, CONTEXT - 1, :, :LATENT_DIM], converter))
+                target.append(decode(ae, batch[:, args.context_frames:args.context_frames + args.horizons, :, :LATENT_DIM].reshape(b * args.horizons, NUM_X, LATENT_DIM), converter).reshape(b, args.horizons, NUM_X, 3))
+                persistence.append(decode(ae, batch[:, args.context_frames - 1, :, :LATENT_DIM], converter))
                 originals.append(orig)
     pred, target, persistence, originals = map(np.concatenate, (pred, target, persistence, originals))
     aggregate, rows = [], []
@@ -163,9 +166,9 @@ def main(argv=None):
             rows.append(row)
     metadata = {"sample_indices": indices.tolist(), "seed": args.seed, "samples": args.samples,
                 "inputs": {"eval_h5": str(args.eval_h5.resolve()), "checkpoint": str(args.transformer_checkpoint.resolve()), "decoder": str(args.decoder.resolve())},
-                "device": args.device, "batch_size": args.batch_size, "context_frames": CONTEXT, "horizons": args.horizons,
+                "device": args.device, "batch_size": args.batch_size, "context_frames": args.context_frames, "horizons": args.horizons,
                 "reference": "Physical original centroid velocities for each forecast frame.",
-                "forecast_metadata": "Observed fixed per-coordinate xyz and parameter; relative time 60..79; no future features used.",
+                "forecast_metadata": f"Observed fixed per-coordinate xyz and parameter; relative time {args.context_frames}..{args.context_frames + args.horizons - 1}; no future features used.",
                 "metric_definitions": {"global_centroid_l2": "sqrt(mean over samples and coordinates of sum of squared component errors)", "global_rmse": "sqrt(mean squared component error)", "global_mae": "mean absolute component error", "mean_vector_l2": "per-sequence mean coordinate vector L2"},
                 "per_horizon_vs_physical_original": aggregate}
     args.output_dir.mkdir(parents=True, exist_ok=True)

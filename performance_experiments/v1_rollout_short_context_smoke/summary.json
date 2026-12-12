@@ -1,0 +1,60 @@
+{
+  "sample_indices": [
+    89
+  ],
+  "seed": 42,
+  "samples": 1,
+  "inputs": {
+    "eval_h5": "/Users/kkreth/PycharmProjects/data/evaluation_all_frames_1000.h5",
+    "checkpoint": "/Users/kkreth/PycharmProjects/FDTransformer/transformer/best_ordered_transformer_v1.pt",
+    "decoder": "/Users/kkreth/PycharmProjects/FDTransformer/transformer/Model_GEN3_05_AttentionSE_absolute_best_scripted.pt"
+  },
+  "device": "mps",
+  "batch_size": 1,
+  "context_frames": 1,
+  "horizons": 2,
+  "reference": "Physical original centroid velocities for each forecast frame.",
+  "forecast_metadata": "Observed fixed per-coordinate xyz and parameter; relative time 1..2; no future features used.",
+  "metric_definitions": {
+    "global_centroid_l2": "sqrt(mean over samples and coordinates of sum of squared component errors)",
+    "global_rmse": "sqrt(mean squared component error)",
+    "global_mae": "mean absolute component error",
+    "mean_vector_l2": "per-sequence mean coordinate vector L2"
+  },
+  "per_horizon_vs_physical_original": [
+    {
+      "autoregressive_v1": {
+        "global_centroid_l2": 0.014296149549294082,
+        "global_rmse": 0.008253885790660085,
+        "global_mae": 0.006836469245358902
+      },
+      "fixed_persistence": {
+        "global_centroid_l2": 0.0035666376933417634,
+        "global_rmse": 0.002059199232352733,
+        "global_mae": 0.0016069873151233576
+      },
+      "decoded_target": {
+        "global_centroid_l2": 0.00037661706884502933,
+        "global_rmse": 0.0002174399660790855,
+        "global_mae": 0.0001699179287802858
+      }
+    },
+    {
+      "autoregressive_v1": {
+        "global_centroid_l2": 0.011657231102043817,
+        "global_rmse": 0.006730305514770675,
+        "global_mae": 0.00568438771899356
+      },
+      "fixed_persistence": {
+        "global_centroid_l2": 0.005298712213045156,
+        "global_rmse": 0.003059212922559979,
+        "global_mae": 0.0023160671862103464
+      },
+      "decoded_target": {
+        "global_centroid_l2": 0.00037229050831608416,
+        "global_rmse": 0.0002149420251930338,
+        "global_mae": 0.0001721421797880724
+      }
+    }
+  ]
+}

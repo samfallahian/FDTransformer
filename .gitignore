@@ -211,3 +211,6 @@ __marimo__/
 wandb
 
 .idea
+
+# Local validation virtualenv
+.venv-og-validation/

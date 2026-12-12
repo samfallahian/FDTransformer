@@ -134,6 +134,34 @@ platform.
 
 ## Version Notes
 
+### 2026-12-11 — Longer physical-centroid rollout
+
+- Extended the v1 rollout to configurable context lengths. The 100-window,
+  seed-42 study used **one observed frame and 79 forecast frames**, the maximum
+  within the existing 80-frame windows. It completed on MPS with batch size 1
+  in 20:41 of rollout processing; peak memory was not measured. This differs
+  from the earlier 60-frame-context study, so their horizons are not directly
+  comparable as identical experiments. Sampled windows may overlap.
+- Global centroid errors at horizon 79 (m/s; L2 is RMS vector error):
+
+  | Method | L2 | RMSE | MAE |
+  | --- | ---: | ---: | ---: |
+  | Transformer | 0.039653 | 0.022894 | 0.016581 |
+  | Persistence | 0.045209 | 0.026101 | 0.017404 |
+  | Autoencoder | 0.000456 | 0.000263 | 0.000183 |
+
+  All methods are scored against physical centroid velocities. Persistence
+  repeats the decoded observed frame; the autoencoder decodes each target latent
+  and is a reconstruction reference, not a forecast.
+  [Aggregate curves](performance_experiments/v1_rollout_physical_79_100/horizon_metrics.png);
+  600 dpi per-window whisker plots: [1–20](performance_experiments/v1_rollout_physical_79_100/whiskers_1_20.png),
+  [21–40](performance_experiments/v1_rollout_physical_79_100/whiskers_21_40.png),
+  [41–60](performance_experiments/v1_rollout_physical_79_100/whiskers_41_60.png),
+  [61–79](performance_experiments/v1_rollout_physical_79_100/whiskers_61_79.png).
+  Whisker plots use per-window metrics, logarithmic scales, 1.5 × IQR whiskers,
+  and hide outliers; their mean vector L2 differs from global RMS vector L2.
+  See `transformer/README.md` for reproduction commands and limitations.
+
 ### 2026-12-11 — Transformer evaluation and physical-centroid rollout
 
 - Added source-provenance validation for transformer datasets and updated new
@@ -156,6 +184,29 @@ platform.
   | 20 | Transformer | 0.032428 | 0.018722 | 0.013075 |
   | 20 | Persistence | 0.030154 | 0.017410 | 0.010103 |
   | 20 | Autoencoder | 0.000478 | 0.000276 | 0.000189 |
+
+  [All-horizon aggregate figure](performance_experiments/v1_rollout_physical_1000/horizon_metrics.png).
+  The box-and-whisker figure below compares the per-window distributions at
+  horizons 1 and 20. Boxes show the interquartile range and median; whiskers
+  extend to observations within 1.5 times that range, with outliers hidden.
+  The logarithmic vertical scale makes the autoencoder errors visible. Its L2
+  is the mean of centroid vector errors per window, not the global RMS vector
+  error in the table; per-window RMSE values also differ from global RMSE.
+
+  ![Centroid error distributions at horizons 1 and 20](performance_experiments/v1_rollout_physical_1000/endpoint_whiskers.png)
+
+  [All 20 horizons: whisker distributions for 100 windows](performance_experiments/v1_rollout_physical_1000/all_horizons_whiskers_100.png).
+  This uses the same 100 randomly selected windows at every horizon (seed 42)
+  from the completed 1,000-window run; it does not run new forecasts. Boxes,
+  whiskers, metrics, and reference velocities have the same meaning as above.
+  Only horizons 1–20 are available in the saved results.
+
+  Recreate it from the saved per-window CSV (use a new output filename):
+
+  ```bash
+  python performance_experiments/plot_rollout_whiskers.py performance_experiments/v1_rollout_physical_1000/per_sequence.csv endpoint_whiskers.png
+  python performance_experiments/plot_rollout_whiskers.py performance_experiments/v1_rollout_physical_1000/per_sequence.csv all_horizons_whiskers_100.png --all-horizons --samples 100 --seed 42
+  ```
 
   These are aggregate results on the sampled windows, which may overlap; they
   do not establish performance on independent unseen simulations. The run

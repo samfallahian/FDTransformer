@@ -163,9 +163,9 @@ The existing HDF5 lacks source provenance; unique sampled rows are not
 necessarily independent physical windows or held-out cases. These results do
 not establish correctness of the underlying data or checkpoints.
 
-### Autoregressive 1–20 frame pilot
+### Autoregressive physical-centroid rollout
 
-`compare_v1_rollout.py` uses 60 observed frames and generates all 26 positions
+`compare_v1_rollout.py` defaults to 60 observed frames and generates all 26 positions
 autoregressively for each of the next 20 frames. Persistence repeats the last
 observed frame at every horizon. Transformer, decoded persistence and decoded
 target (autoencoder reconstruction) are scored against the physical centroid
@@ -205,6 +205,48 @@ the corresponding 1,000-window run is approximately 4.4 hours by extrapolation:
 
 Use a new output directory; the script refuses to overwrite results. The
 provenance and separate-cohort baseline limitations above also apply here.
+
+#### 100-window, 79-horizon study
+
+The completed longer study used one context frame and 79 forecast frames, the
+maximum within each 80-frame input window. Reducing context changes the task:
+do not interpret these curves as extending the previous 60-context-frame run.
+The 100 seed-42 windows may overlap and are not necessarily independent.
+All three methods are scored against physical originals at every horizon.
+The autoencoder is a reconstruction reference, not a forecast. Outputs and
+figures are in `performance_experiments/v1_rollout_physical_79_100/`.
+
+To repeat from the project root, choose a **new** output directory:
+
+```bash
+cd /Users/kkreth/PycharmProjects/FDTransformer
+PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python transformer/compare_v1_rollout.py \
+  --eval-h5 /Users/kkreth/PycharmProjects/data/evaluation_all_frames_1000.h5 \
+  --transformer-checkpoint /Users/kkreth/PycharmProjects/FDTransformer/transformer/best_ordered_transformer_v1.pt \
+  --decoder /Users/kkreth/PycharmProjects/FDTransformer/transformer/Model_GEN3_05_AttentionSE_absolute_best_scripted.pt \
+  --output-dir /Users/kkreth/PycharmProjects/FDTransformer/performance_experiments/v1_rollout_physical_79_100_repeat \
+  --samples 100 --seed 42 --batch-size 1 --context-frames 1 --horizons 79 --device mps
+```
+
+`Rollout batches` covers forecasting and decoding; metrics and files are written
+afterward. The completed run took 20:41 in the progress bar. Batch size 1 limits
+inference memory, but attention grows with sequence length and results accumulate
+in host memory; peak memory was not measured. Only load trusted checkpoints.
+The script writes an aggregate plot, CSV, and JSON. To make four readable 600 dpi
+whisker plots from the repeat run (no new forecasts):
+
+```bash
+for start in 1 21 41 61; do
+  end=$((start + 19)); if [ "$end" -gt 79 ]; then end=79; fi
+  PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python performance_experiments/plot_rollout_whiskers.py \
+    /Users/kkreth/PycharmProjects/FDTransformer/performance_experiments/v1_rollout_physical_79_100_repeat/per_sequence.csv \
+    "/Users/kkreth/PycharmProjects/FDTransformer/performance_experiments/v1_rollout_physical_79_100_repeat/whiskers_${start}_${end}.png" \
+    --all-horizons --start-horizon "$start" --end-horizon "$end" || break
+done
+```
+
+Whisker plots show per-window mean centroid vector L2, component RMSE and MAE;
+these per-window quantities differ from the global metrics in the aggregate plot.
 
 ## Full Pipeline
 

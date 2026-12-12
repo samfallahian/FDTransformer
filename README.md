@@ -194,6 +194,22 @@ if the small cube cannot beat the large cube, shrinking further is unlikely to
 help. The centroid-only size will still be run, for completeness and for the
 reason in point 3 below.
 
+**Two persistence baselines (adopted 2026-12-12).** Every latent-space model
+decodes its prediction through the encoder, so it carries the codec's
+reconstruction error whatever it learns. Each size is therefore scored against
+both baselines:
+
+| Baseline | Prediction | What beating it shows |
+| --- | --- | --- |
+| **Latent persistence** (headline) | decoded latent of the same x, previous frame | the transformer adds skill beyond copying, with the codec error held equal on both sides |
+| **True persistence** | true velocity of the same x, previous frame | the whole system (codec + transformer) beats the no-skill forecast in physical terms |
+
+Latent persistence isolates the transformer's contribution without counting the
+known encoder loss against it. True persistence keeps the physical claim honest.
+For centroid-only (no codec) the two coincide. On the 400 small-cube validation
+windows, at one step on the final frame, latent persistence is 4.389e-3 m/s and
+true persistence 4.224e-3 m/s, only 3.9% apart.
+
 Analysis that shapes the experiments:
 
 1. **The encoder floor uses up some of the room for beating persistence, but
@@ -206,6 +222,10 @@ Analysis that shapes the experiments:
    That is about 9% less room at horizon 1. At horizons 20–79, forecast errors
    are 3–4e-2 m/s and the floor contributes under 1%. The 4× encoder gap
    cannot decide the long-horizon result.
+   *Measured since:* the quadrature estimate is pessimistic. Decoded latent
+   persistence is only 3.9% worse than true persistence, not the ~18% that
+   independent errors would give, because the codec error is strongly
+   correlated between consecutive frames.
 2. **Teacher-forced vs free-running separates representation from rollout.**
    With 60 true context frames, v1's free-running rollout scored 0.0388 m/s
    at horizon 1, 9× worse than persistence. For a one-step forecast, that
@@ -226,9 +246,17 @@ Analysis that shapes the experiments:
    trend.
 
 **Early check during training:** watch the final-frame line each epoch. The
-transformer's L2 must fall below persistence's ~4.3e-3 m/s (the line turns
-green). If it plateaus well above that after about 10 epochs (~2 h), change
-course rather than finishing the full run.
+transformer's L2 is green once it falls below latent persistence (~4.39e-3 m/s);
+the true-persistence figure (~4.22e-3 m/s) turns green separately. The summary
+line gives the percentage gain over latent persistence.
+
+**Objective finding (2026-12-12).** With the absolute objective (v1's: predict
+the next latent directly), the small cube was still **8× worse than
+persistence** after 11 epochs (3.35e-2 vs 4.22e-3 m/s, teacher-forced), the
+same ~9× gap as v1's h=1 rollout. The model has to learn to copy the previous
+frame through 6 layers before it can add dynamics. With `--predict-delta`, the
+model outputs a change added to the same-x previous-frame latent and the head
+starts at zero, so training starts exactly at latent persistence.
 
 ### Roadmap
 
@@ -240,19 +268,25 @@ course rather than finishing the full run.
 4. ⏳ Small-cube transformer (`transformer_smaller_cube/`). ✅ Latent field built
    (12,000 frames, 11.5 min). ✅ All 250,000 v1 training windows and 2,000
    validation windows recovered and verified. ✅ Trainer ready (v1 model class,
-   unmodified). ⏳ Training run (50 epochs × 4,000 windows, ~9.5 h on MPS;
-   command in `transformer_smaller_cube/README.md`). Then free-running rollouts
-   scored like `transformer/compare_v1_rollout.py`.
+   unmodified). ✅ Run 1, absolute objective (`runs/small_latent10_e50x4000`):
+   stopped after 11 epochs, still 8× worse than persistence. ✅ `--predict-delta`
+   objective and latent-persistence baseline added. ⏳ Run 2, delta objective,
+   warm-started from run 1 (`runs/small_latent10_delta_e50x4000`, 50 epochs ×
+   4,000 windows, ~9.5 h on MPS; command in `transformer_smaller_cube/README.md`).
+   Then free-running rollouts scored like `transformer/compare_v1_rollout.py`,
+   against both persistence baselines.
    **Budget caveat:** v1 used effective batch 2,051 over 100 epochs × 250k
    windows on CUDA (~25M window passes). This Mac manages ~6 windows/s, so local
    runs are reduced-budget. A fair paper comparison needs the large size
    re-trained at the same budget, or the small size run on CUDA with v1's
    protocol.
 5. ☐ Teacher-forced one-step baseline for v1 (large) on the same validation
-   windows, against persistence. This tells representation and rollout problems
-   apart (point 2 above).
+   windows, against both persistence baselines. This tells representation and
+   rollout problems apart (point 2 above).
 6. ☐ Large-size (v1) control trained at the same reduced budget as the small
-   cube, for a fair equal-compute comparison.
+   cube, for a fair equal-compute comparison. If the delta objective helps the
+   small cube, train the control with it too, so the objective is not confounded
+   with the input size.
 7. ☐ Centroid-only (`transformer_centroid_only/`). Reuse the latent field's
    stored centre velocities and the recovered v1 window index; no new data pass
    is needed. Train and evaluate it the same way.
@@ -317,6 +351,24 @@ to move on to step 4. Full tables, interpretation and commands are in
 `encoder_smaller_cube/README.md`.
 
 ## Version Notes
+
+### 2026-12-12 — Delta objective and latent-persistence baseline
+
+- Small-cube run 1 (absolute objective, v1's) stopped after 11 epochs: val latent
+  MSE 1.43e-3; final-frame teacher-forced L2 3.35e-2 m/s against persistence's
+  4.22e-3 m/s, 8× worse. That matches v1's 9× gap at h=1. Diagnosis: the absolute
+  objective makes the model learn the identity copy before any dynamics.
+- `transformer_smaller_cube/train.py --predict-delta`: prediction = same-x
+  previous-frame latent (26 tokens back, causally visible) + model output. The
+  head is zero-initialised, and zeroed again when warm-starting from an absolute
+  checkpoint. Resuming with a mismatched objective, or warm-starting an absolute
+  run from a delta checkpoint, is refused. At the start of run 2 the val latent
+  MSE drops from 1.43e-3 to 4.11e-5.
+- New headline baseline, **latent persistence** (decoded previous-frame latent),
+  logged next to true persistence. It holds the codec error equal and isolates the
+  transformer's contribution. Measured: 4.389e-3 vs true 4.224e-3 m/s (final frame).
+- Run 1 committed (`best.pt`, history, summary). `last.pt` files under
+  `transformer_smaller_cube/runs/` are ignored: they are resume-only and ~57 MB each.
 
 ### 2026-12-12 — Evaluation plan refined
 

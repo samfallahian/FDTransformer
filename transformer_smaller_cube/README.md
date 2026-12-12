@@ -100,8 +100,48 @@ Smoke run (64 windows per epoch, 2 epochs): 5.8 windows/s. One-step persistence
 was 4.3e-3 m/s, matching v1's horizon-1 persistence (0.0043). The ceiling was
 1.74e-3 m/s, matching the encoder's validation error.
 
-**Next run** (about 9.5 h on MPS, 50 epochs × 4,000 windows = 6,250 optimiser
-steps; `caffeinate -i` keeps the Mac awake):
+**Run 1: absolute objective** (`runs/small_latent10_e50x4000`, stopped by
+hand after 11 of 50 epochs, ~1.8 h). The validation latent MSE fell steadily
+(1.50e-3 at epoch 9, 1.43e-3 at epoch 11). On the final frame, however, the
+teacher-forced L2 was **3.35e-2 m/s against persistence's 4.22e-3: about 8×
+worse**, the same ~9× gap v1 shows at horizon 1 (0.0388 vs 0.0043). Diagnosis:
+the model must output the *absolute* next latent, so it has to learn the identity
+copy of the previous frame through 6 layers before it can add any dynamics, and
+successive frames differ only slightly. At ~3% MSE gain per epoch, 50 epochs
+would not close a factor of ~65 in MSE.
+
+**Fix: `--predict-delta`.** The head outputs a change that is added to the
+same-x latent of the previous frame (the token 26 positions back, already
+causally visible). Frame-0 targets have no previous frame in the window and use
+the previous token instead. The head is zero-initialised, and zeroed again when
+warm-starting from an absolute checkpoint, so training starts *at* persistence.
+Validation loss is still the latent MSE of the final prediction, so it is
+comparable across objectives.
+
+**Two persistence baselines.** Validation logs both, plus the ceiling:
+
+- **latent persistence** (headline, green/red on the transformer figures):
+  decode the same-x latent of the previous frame. It carries the same codec error
+  as the transformer, so beating it isolates what the transformer adds.
+- **true persistence**: the true velocity of the same x in the previous frame.
+  Beating it is the physical claim for the whole system.
+
+With a zero delta, the transformer ties latent persistence exactly (unit test).
+On the 400 validation windows, with run 1's epoch-11 weights, in m/s:
+
+| final frame | val latent MSE | L2 | RMSE | MAE |
+|---|---|---|---|---|
+| run 1, absolute (epoch 11) | 1.433e-3 | 3.346e-2 | 1.932e-2 | 1.372e-2 |
+| run 2 start: delta, head zeroed | 4.113e-5 | 4.389e-3 | 2.534e-3 | 1.806e-3 |
+| latent persistence | n/a | 4.389e-3 | 2.534e-3 | 1.806e-3 |
+| true persistence | n/a | 4.224e-3 | 2.439e-3 | 1.715e-3 |
+| reconstruction ceiling | n/a | 1.795e-3 | 1.036e-3 | 6.930e-4 |
+
+Latent persistence is only 3.9% worse than true persistence: the codec error is
+strongly correlated between consecutive frames, so it largely cancels.
+
+**Run 2: delta objective, warm-started from run 1** (keeps the backbone, zeroes
+the head; fresh optimiser; ~9.5 h on MPS for 50 epochs × 4,000 windows):
 
 ```bash
 cd /Users/kkreth/PycharmProjects/FDTransformer
@@ -109,25 +149,30 @@ caffeinate -i env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python trans
   --field-dir   /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/field_latent10_ft1 \
   --train-index /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/train_windows_all.npz \
   --val-index   /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/val_windows_2000.npz \
-  --output-dir  transformer_smaller_cube/runs/small_latent10_e50x4000 \
+  --output-dir  transformer_smaller_cube/runs/small_latent10_delta_e50x4000 \
+  --init-from   transformer_smaller_cube/runs/small_latent10_e50x4000/best.pt \
+  --predict-delta \
   --epochs 50 --windows-per-epoch 4000 --val-windows 400 \
   --batch-size 8 --accum-steps 4 --lr 1e-4 --device mps
 ```
 
-If it stops, resume with the same command plus
-`--resume transformer_smaller_cube/runs/small_latent10_e50x4000/last.pt`.
+If it stops, resume with the same command, replacing the `--init-from` line with
+`--resume transformer_smaller_cube/runs/small_latent10_delta_e50x4000/last.pt`
+(keep `--predict-delta`: resuming with a mismatched objective is refused).
 
 ### What to watch
 
 The final-frame line printed after each epoch:
 
-- **Green:** the transformer's teacher-forced L2 is below persistence (~4.3e-3 m/s).
-- **Red:** it is not yet.
+- **Transformer figures green:** teacher-forced L2 is below latent persistence
+  (~4.39e-3 m/s on the 400 validation windows); the summary line gives the gain in %.
+- **True-persistence figure green:** it is also below true persistence
+  (~4.22e-3 m/s), which is the physical claim.
 
 The small cube's room to win at one step is about 3.9e-3 m/s for its learned
 dynamics, after the 1.76e-3 encoder floor (errors add roughly in quadrature).
-If the line is still well above persistence after about 10 epochs (~2 h), stop
-and rethink rather than finishing all 50.
+With `--predict-delta`, the run starts just above persistence, so the first
+epochs show directly whether the model learns any dynamics at all.
 
 ## Not done yet
 

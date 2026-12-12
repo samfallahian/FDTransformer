@@ -19,8 +19,23 @@ each epoch it writes ``last.pt`` (full state, resumable), ``best.pt`` (best
 validation loss), ``history.csv`` and ``summary.json``. Validation reports
 teacher-forced next-token loss and centre-velocity errors in m/s with the
 project's four metrics (``encoder_smaller_cube/metrics.py``), for the transformer,
-persistence (same x, previous frame) and the encoder's reconstruction ceiling,
-over all predicted frames and over the final frame only.
+two persistence baselines and the encoder's reconstruction ceiling, over all
+predicted frames and over the final frame only:
+  persistence         true centre velocity, same x, previous frame (physical yardstick)
+  latent persistence  decoded latent, same x, previous frame. It carries the same
+                      encoder/decoder error as the transformer, so the gap between the
+                      two isolates what the transformer adds (the headline criterion)
+  reconstruction      decoded true latent of the target frame (encoder ceiling)
+
+Objective (``--predict-delta``):
+  absolute (default, v1)  the head outputs the next latent directly
+  delta                   the head outputs a change, added to the same-x token of the
+                          previous frame (26 tokens back, causally visible), so a zero
+                          output IS persistence. The head starts at zero, so training
+                          starts exactly at the persistence baseline. Frame-0 targets have no
+                          previous frame in the window and use the previous token instead.
+  Validation loss is the latent-space MSE of the final prediction in both modes,
+  so the two are directly comparable.
 
 Start modes, each announced with a rainbow banner:
   (none)          from scratch
@@ -90,6 +105,25 @@ class WindowDataset(Dataset):
         return torch.from_numpy(tokens.reshape(SEQ_LEN, -1)), torch.from_numpy(centre.reshape(SEQ_LEN, 3))
 
 
+def persistence_base(tokens, latent_dim):
+    """Base latent for predicting tokens 1..SEQ_LEN-1: same x, previous frame (frame 0: previous token)."""
+    lat = tokens[..., :latent_dim]
+    return torch.cat([lat[:, :NUM_X - 1], lat[:, :SEQ_LEN - NUM_X]], dim=1)
+
+
+def predict(model, tokens, latent_dim, delta):
+    """Next-token latent predictions for tokens 1..SEQ_LEN-1 (absolute, or persistence base + delta)."""
+    out = model(tokens[:, :-1])
+    return out + persistence_base(tokens, latent_dim) if delta else out
+
+
+def zero_head(model):
+    with torch.no_grad():
+        model.output_head.weight.zero_()
+        if model.output_head.bias is not None:
+            model.output_head.bias.zero_()
+
+
 def pick_device(name):
     if name != "auto":
         return torch.device(name)
@@ -103,15 +137,15 @@ def subset(n_total, n, seed):
 
 
 @torch.no_grad()
-def validate(model, decoder, loader, latent_dim, device, progress):
+def validate(model, decoder, loader, latent_dim, device, progress, delta=False):
     """Teacher-forced validation. Returns loss and m/s metrics for transformer / persistence / ceiling."""
     model.eval()
     crit = nn.MSELoss(reduction="sum")
     loss_sum, count = 0.0, 0
-    keep = {k: [] for k in ("pred", "persist", "recon", "truth")}
+    keep = {k: [] for k in ("pred", "persist", "latent_persist", "recon", "truth")}
     for tokens, centre in tqdm(loader, desc="  validate", unit="batch", leave=False, dynamic_ncols=True, disable=not progress):
         tokens, centre = tokens.to(device), centre.to(device)
-        out = model(tokens[:, :-1])                               # out[:, j] predicts token j+1
+        out = predict(model, tokens, latent_dim, delta)           # out[:, j] predicts token j+1
         target = tokens[:, 1:, :latent_dim]
         loss_sum += crit(out, target).item()
         count += target.numel()
@@ -124,13 +158,15 @@ def validate(model, decoder, loader, latent_dim, device, progress):
         keep["pred"].append(centre_of(out[:, k]).cpu())
         keep["recon"].append(centre_of(tokens[:, NUM_X:, :latent_dim]).cpu())
         keep["persist"].append(centre[:, :SEQ_LEN - NUM_X].cpu())
+        keep["latent_persist"].append(centre_of(tokens[:, :SEQ_LEN - NUM_X, :latent_dim]).cpu())
         keep["truth"].append(centre[:, NUM_X:].cpu())
     arr = {k: torch.cat(v).numpy() for k, v in keep.items()}       # (N, 2054, 3) scaled
     last = slice(-NUM_X, None)
     metrics = {}
     for scope, sl in (("all_frames", slice(None)), ("final_frame", last)):
         metrics[scope] = {name: point_metrics(arr[src][:, sl], arr["truth"][:, sl])
-                          for name, src in (("transformer", "pred"), ("persistence", "persist"), ("reconstruction", "recon"))}
+                          for name, src in (("transformer", "pred"), ("persistence", "persist"),
+                                            ("latent_persistence", "latent_persist"), ("reconstruction", "recon"))}
     return loss_sum / count, metrics
 
 
@@ -145,7 +181,8 @@ def lr_at(step, total, a):
 
 def write_outputs(out_dir, history, summary):
     with open(out_dir / "history.csv", "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(history[0]))
+        fields = list(dict.fromkeys(k for row in history for k in row))   # union: rows from older versions may lack columns
+        w = csv.DictWriter(f, fieldnames=fields, restval="")
         w.writeheader()
         w.writerows(history)
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2))
@@ -168,6 +205,8 @@ def main(argv=None):
     g = p.add_mutually_exclusive_group()
     g.add_argument("--init-from", type=Path, help="Warm start: weights only")
     g.add_argument("--resume", type=Path, help="Resume: full state from last.pt (output-dir must be its directory)")
+    p.add_argument("--predict-delta", action="store_true",
+                   help="Predict the change from the same-x previous-frame latent (zero output = persistence)")
     p.add_argument("--epochs", type=int, default=20)
     p.add_argument("--windows-per-epoch", type=int, help="Windows drawn from the training pool each epoch (default: all)")
     p.add_argument("--val-windows", type=int, default=400, help="Fixed validation subset size")
@@ -216,10 +255,15 @@ def main(argv=None):
     total_steps = steps_per_epoch * a.epochs
 
     start_epoch, step, best, best_epoch, history, init_info = 0, 0, float("inf"), 0, [], None
+    objective = "delta" if a.predict_delta else "absolute"
+    head_zeroed = False
     log.info(paint("Small-cube transformer training (OrderedTransformerV1, token width "
                    f"{cfg.INPUT_DIM})", BOLD, MAGENTA))
     if a.resume is not None:
         ck = torch.load(a.resume, map_location=device, weights_only=False)  # trusted checkpoints only
+        if bool(ck.get("predict_delta", False)) != a.predict_delta:
+            raise ValueError(f"{a.resume} was trained with predict_delta={bool(ck.get('predict_delta', False))}; "
+                             "pass the same --predict-delta setting to resume (or use --init-from to switch objective)")
         model.load_state_dict(ck["model_state_dict"])
         opt.load_state_dict(ck["optimizer_state_dict"])
         start_epoch, step, best, best_epoch, history = ck["epoch"], ck["step"], ck["best_val_loss"], ck["best_epoch"], ck["history"]
@@ -228,13 +272,29 @@ def main(argv=None):
                 f"model + optimiser restored | continuing after epoch {start_epoch} (step {step}) | best val {best:.4e} @ {best_epoch}"])
     elif a.init_from is not None:
         ck = torch.load(a.init_from, map_location=device, weights_only=False)  # trusted checkpoints only
+        src_delta = bool(ck.get("predict_delta", False))
+        if src_delta and not a.predict_delta:
+            raise ValueError(f"{a.init_from} was trained with --predict-delta; pass --predict-delta to warm start from it")
         model.load_state_dict(ck["model_state_dict"])
+        if a.predict_delta and not src_delta:
+            zero_head(model)                                        # absolute head -> delta head: start at persistence
+            head_zeroed = True
         init_info = {"mode": "warm_start", "path": str(a.init_from.resolve()), "epoch": ck.get("epoch"),
-                     "sha256": hashlib.sha256(a.init_from.read_bytes()).hexdigest()}
+                     "sha256": hashlib.sha256(a.init_from.read_bytes()).hexdigest(),
+                     "source_objective": "delta" if src_delta else "absolute", "output_head_zeroed": head_zeroed}
         banner([f"WARM START FROM CHECKPOINT {a.init_from} (epoch {ck.get('epoch', '?')})",
-                "weights loaded | optimiser, LR schedule and epoch counter start fresh"])
+                "weights loaded | optimiser, LR schedule and epoch counter start fresh"]
+               + (["objective switched absolute -> DELTA | backbone kept, output head zeroed = starts AT persistence"]
+                  if head_zeroed else []))
     else:
-        banner(["TRAINING FROM SCRATCH", "random initialisation | no --init-from / --resume checkpoint loaded"])
+        if a.predict_delta:
+            zero_head(model)
+            head_zeroed = True
+        banner(["TRAINING FROM SCRATCH", "random initialisation | no --init-from / --resume checkpoint loaded"]
+               + (["DELTA objective | output head zeroed = starts AT persistence"] if head_zeroed else []))
+    log.info(paint(f"objective: {objective.upper()}", BOLD, CYAN) + (
+        " | prediction = same-x previous-frame latent + model output (zero output = persistence)" if a.predict_delta
+        else " | prediction = model output (v1)"))
     log.info(f"device {paint(device, BOLD)} | {n_params:,} params | latent {latent_dim} (+{META_DIM} meta) | "
              f"field {a.field_dir.name} | decoder {decoder_path.name}")
     log.info(f"train pool {len(train_pool):,} windows ({per_epoch:,}/epoch) | val {len(val_set):,} windows | "
@@ -260,7 +320,7 @@ def main(argv=None):
         bar = tqdm(loader, desc=f"  epoch {epoch}", unit="batch", leave=False, dynamic_ncols=True, disable=not progress)
         for i, (tokens, _) in enumerate(bar):
             tokens = tokens.to(device)
-            outputs = model(tokens[:, :-1])
+            outputs = predict(model, tokens, latent_dim, a.predict_delta)
             loss = crit(outputs, tokens[:, 1:, :latent_dim])
             (loss / a.accum_steps).backward()
             total += loss.detach()
@@ -275,7 +335,7 @@ def main(argv=None):
                 bar.set_postfix(loss=f"{loss.item():.3e}", step=step)
         train_loss = (total / n_batches).item()
         train_time = time.perf_counter() - t0
-        val_loss, m = validate(model, decoder, val_loader, latent_dim, device, progress)
+        val_loss, m = validate(model, decoder, val_loader, latent_dim, device, progress, a.predict_delta)
         improved = val_loss < best
         if improved:
             best, best_epoch = val_loss, epoch
@@ -283,43 +343,54 @@ def main(argv=None):
         row = {"epoch": epoch, "step": step, "lr": opt.param_groups[0]["lr"], "train_loss": train_loss, "val_loss": val_loss,
                "train_windows_per_s": per_epoch / train_time, "elapsed_s": time.perf_counter() - run_start}
         for scope, mm in (("final", ff), ("all", af)):
-            for name in ("transformer", "persistence", "reconstruction"):
+            for name in ("transformer", "persistence", "latent_persistence", "reconstruction"):
                 for k in METRIC_KEYS:
                     row[f"{scope}_{name}_{k}"] = mm[name][k]
         history.append(row)
         state = {"model_state_dict": model.state_dict(), "optimizer_state_dict": opt.state_dict(), "epoch": epoch, "step": step,
                  "best_val_loss": best, "best_epoch": best_epoch, "history": history, "config": cfg.as_dict(),
+                 "predict_delta": a.predict_delta,
                  "args": {k: str(v) for k, v in vars(a).items()}}
         torch.save(state, out / "last.pt")
         if improved:
             torch.save(state, out / "best.pt")
         summary = {"epochs_completed": epoch, "best_epoch": best_epoch, "best_val_loss": best, "steps": step,
-                   "device": str(device), "parameters": n_params, "model_config": cfg.as_dict(),
+                   "device": str(device), "parameters": n_params, "model_config": cfg.as_dict(), "objective": objective,
                    "train_pool": len(train_pool), "windows_per_epoch": per_epoch, "val_windows": len(val_set),
                    "effective_batch": a.batch_size * a.accum_steps, "v1_protocol": V1_PROTOCOL, "start": init_info,
                    "field": {"dir": str(a.field_dir.resolve()), "encoder_sha256": manifest["encoder_sha256"]},
                    "latest_validation_m_per_s": m,
                    "metric_definitions": "encoder_smaller_cube/metrics.py (performance_experiments/autoencoder_baseline.errors); "
-                                         "teacher-forced next-token; persistence = same x, previous frame; "
+                                         "teacher-forced next-token; persistence = true velocity, same x, previous frame; "
+                                         "latent_persistence = decoded latent, same x, previous frame (same codec error as the "
+                                         "transformer; headline criterion); "
                                          "reconstruction = decoded true latent (encoder ceiling)",
                    "args": {k: str(v) for k, v in vars(a).items()}}
         write_outputs(out, history, summary)
 
-        beats = ff["transformer"]["global_centroid_l2"] < ff["persistence"]["global_centroid_l2"]
+        t_ff = ff["transformer"]["global_centroid_l2"]
+        beats_latent = t_ff < ff["latent_persistence"]["global_centroid_l2"]
+        beats_true = t_ff < ff["persistence"]["global_centroid_l2"]
         epochs.set_postfix(val=f"{val_loss:.3e}", best=f"{best:.3e}@{best_epoch}")
         log.info(f"epoch {epoch:3d} | step {step} | train {train_loss:.3e} | val "
                  + paint(f"{val_loss:.3e}", GREEN if improved else YELLOW)
                  + f" | {per_epoch / train_time:.1f} win/s"
                  + (paint("  * new best", BOLD, GREEN) if improved else f"  (best {best_epoch})"))
         for scope, mm in (("final frame", ff), ("all frames ", af)):
-            t, pz, r = mm["transformer"], mm["persistence"], mm["reconstruction"]
+            t, pz, lp, r = mm["transformer"], mm["persistence"], mm["latent_persistence"], mm["reconstruction"]
             log.info(f"    {scope} m/s | transformer "
                      + paint(f"L2 {t['global_centroid_l2']:.3e} RMSE {t['component_rmse']:.3e} MAE {t['component_mae']:.3e}",
-                             GREEN if t["global_centroid_l2"] < pz["global_centroid_l2"] else RED)
-                     + f" | persistence L2 {pz['global_centroid_l2']:.3e} | ceiling "
+                             GREEN if t["global_centroid_l2"] < lp["global_centroid_l2"] else RED)
+                     + f" | latent persistence L2 {lp['global_centroid_l2']:.3e} | true persistence L2 "
+                     + paint(f"{pz['global_centroid_l2']:.3e}", GREEN if t["global_centroid_l2"] < pz["global_centroid_l2"] else YELLOW)
+                     + " | ceiling "
                      + paint(f"L2 {r['global_centroid_l2']:.3e}", CYAN))
-        log.info("    " + (paint("transformer BEATS persistence on the final frame", BOLD, GREEN) if beats
-                           else paint("transformer does not yet beat persistence on the final frame", RED)))
+        gain = 100 * (1 - t_ff / ff["latent_persistence"]["global_centroid_l2"])
+        log.info("    final frame: " + (paint(f"transformer BEATS latent persistence by {gain:.2f}% (adds skill over the codec)", BOLD, GREEN)
+                                        if beats_latent else
+                                        paint(f"transformer does not yet beat latent persistence ({-gain:.2f}% worse)", RED))
+                 + " | " + (paint("also beats TRUE persistence", BOLD, GREEN) if beats_true
+                            else paint("true persistence not yet beaten", YELLOW)))
     epochs.close()
     log.info(paint("Done", BOLD, GREEN) + f" | best epoch {best_epoch} (val {best:.4e}) | outputs in {out}")
     log.info(rainbow({"resume": "RESUMED RUN COMPLETE", "warm_start": "WARM-STARTED RUN COMPLETE"}.get(

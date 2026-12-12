@@ -9,9 +9,10 @@ import torch
 from encoder_smaller_cube.cube_columns import FULL_CUBE_COLUMNS
 from encoder_smaller_cube.models import SmallCubeAttentionSE
 from transformer_smaller_cube.build_latent_field import main as build_main
-from transformer_smaller_cube.common import (NUM_TIME, NUM_X, NUM_Y, NUM_Z, X_COORDS, Y_COORDS, Z_COORDS,
+from transformer_smaller_cube.common import (NUM_TIME, NUM_X, NUM_Y, NUM_Z, SEQ_LEN, X_COORDS, Y_COORDS, Z_COORDS,
                                              LatentField, case_name)
 from transformer_smaller_cube.index_v1_windows import main as index_main
+from transformer_smaller_cube.train import ModelConfig, OrderedTransformerV1, predict, zero_head
 from transformer_smaller_cube.train import main as train_main
 
 T = 85
@@ -116,7 +117,7 @@ def test_index_train_resume(tmp_path):
     s = json.loads((out / "summary.json").read_text())
     assert s["epochs_completed"] == 1 and s["steps"] == 1 and s["start"] is None
     for scope in ("all_frames", "final_frame"):
-        for name in ("transformer", "persistence", "reconstruction"):
+        for name in ("transformer", "persistence", "latent_persistence", "reconstruction"):
             assert set(s["latest_validation_m_per_s"][scope][name]) == {"global_centroid_l2", "mean_centroid_l2", "component_rmse", "component_mae"}
     with pytest.raises(FileExistsError):
         train_main(base + ["--epochs", "1"])
@@ -126,3 +127,49 @@ def test_index_train_resume(tmp_path):
     warm = tmp_path / "warm"
     train_main([*base[:7], str(warm), *base[8:], "--epochs", "1", "--init-from", str(out / "best.pt")])
     assert json.loads((warm / "summary.json").read_text())["start"]["mode"] == "warm_start"
+
+    # --predict-delta: warm start from the absolute run zeroes the head; objective mismatches are refused
+    delta = tmp_path / "delta"
+    dbase = [*base[:7], str(delta), *base[8:]]
+    train_main(dbase + ["--epochs", "1", "--predict-delta", "--init-from", str(out / "best.pt")])
+    s = json.loads((delta / "summary.json").read_text())
+    assert s["objective"] == "delta"
+    assert "final_latent_persistence_global_centroid_l2" in open(delta / "history.csv").readline() and s["start"]["output_head_zeroed"] and s["start"]["source_objective"] == "absolute"
+    with pytest.raises(ValueError):
+        train_main(dbase + ["--epochs", "2", "--resume", str(delta / "last.pt")])          # missing --predict-delta
+    train_main(dbase + ["--epochs", "2", "--predict-delta", "--resume", str(delta / "last.pt")])
+    assert json.loads((delta / "summary.json").read_text())["epochs_completed"] == 2
+    with pytest.raises(ValueError):
+        train_main([*base[:7], str(tmp_path / "bad"), *base[8:], "--epochs", "1", "--init-from", str(delta / "best.pt")])
+
+
+def test_delta_zero_head_is_persistence():
+    torch.manual_seed(0)
+    model = OrderedTransformerV1(ModelConfig(10)).eval()
+    zero_head(model)
+    tokens = torch.randn(2, SEQ_LEN, 15)
+    with torch.no_grad():
+        pred = predict(model, tokens, 10, delta=True)
+    assert pred.shape == (2, SEQ_LEN - 1, 10)
+    # prediction j targets token j+1; from frame 1 on it must equal the same-x token one frame earlier
+    torch.testing.assert_close(pred[:, NUM_X - 1:], tokens[:, :SEQ_LEN - NUM_X, :10], rtol=0, atol=0)
+    torch.testing.assert_close(pred[:, :NUM_X - 1], tokens[:, :NUM_X - 1, :10], rtol=0, atol=0)
+
+
+def test_zero_delta_ties_latent_persistence(tmp_path):
+    from torch.utils.data import DataLoader
+    from transformer_smaller_cube.train import WindowDataset, validate
+    field, enc = tmp_path / "field", tmp_path / "enc.pt"
+    scripted_encoder(enc)
+    synthetic_field(field, enc)
+    with h5py.File(tmp_path / "v.h5", "w") as f:
+        f["data"] = np.stack([v1_window(field, *s) for s in [("3p6", 2, 3, 1), ("7p8", 10, 5, 6)]])
+    index_main(["--v1-h5", str(tmp_path / "v.h5"), "--field-dir", str(field), "--output", str(tmp_path / "v_idx"),
+                "--workers", "1", "--no-progress"])
+    model = OrderedTransformerV1(ModelConfig(10)).eval()
+    zero_head(model)
+    _, met = validate(model, torch.jit.load(str(enc)).eval(), DataLoader(WindowDataset(field, tmp_path / "v_idx.npz"), batch_size=2),
+                      10, torch.device("cpu"), False, delta=True)
+    for scope in ("all_frames", "final_frame"):
+        assert met[scope]["transformer"] == pytest.approx(met[scope]["latent_persistence"], rel=1e-6)
+        assert met[scope]["latent_persistence"] != pytest.approx(met[scope]["persistence"], rel=1e-6)

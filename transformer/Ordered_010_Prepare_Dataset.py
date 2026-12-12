@@ -150,6 +150,9 @@ def process_and_save(samples, output_path):
                                compression='gzip',
                                compression_opts=4,
                                shuffle=True)
+
+        f.create_dataset('source_case', data=[s['param_set'] for s in samples], dtype=h5py.string_dtype('utf-8'))
+        f.create_dataset('start_t', data=[s['start_t'] for s in samples], dtype='int32')
         
         # Also store some metadata attributes
         f.attrs['x_coords'] = X_COORDS

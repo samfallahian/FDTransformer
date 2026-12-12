@@ -77,13 +77,134 @@ Feature mapping:
 | `50` | Relative time | Time index inside the sampled window. |
 | `51` | Parameter | Experiment parameter value, parsed from the parameter-set directory name. |
 
+Newly generated files also contain per-sample `source_case` (the exact source
+directory name) and `start_t` (the absolute starting frame index). These are
+needed to locate source data independently; the relative time in `data` is not
+an absolute frame number. This metadata does not change model inputs.
+
 Evaluation HDF5 files also include:
 
 ```text
 originals:  (N, 26, 3) final-step original vx, vy, vz
+originals_all_frames: (N, 80, 26, 3) original centroid vx, vy, vz at every frame
 start_t:    (N,) source frame index
 start_time: (N,) source time value when available
 ```
+
+### Source-based validation
+
+From the project root, configure the three HDF5 paths and the actual source
+roots using `TRANSFORMER_CONFIG`, or override them explicitly:
+
+```bash
+TRANSFORMER_TRAINING_H5=/path/to/training_data.h5 \
+TRANSFORMER_VALIDATION_H5=/path/to/validation_data.h5 \
+TRANSFORMER_EVALUATION_H5=/path/to/evaluation_data.h5 \
+TRANSFORMER_TRAINING_SOURCE=/path/to/latent_source \
+TRANSFORMER_VALIDATION_SOURCE=/path/to/latent_source \
+TRANSFORMER_EVALUATION_SOURCE=/path/to/evaluation_source \
+python -m unittest -v unit_tests.test_transformer_data
+```
+
+Source roots must be the actual inputs used for each dataset, containing
+`<case>/<frame:04d>.pkl.gz`. Only use trusted pickles. This check verifies HDF5
+schema and provenance and selects three samples per file with seed 20261211.
+It checks each selected window's coordinates, times, parameter and finiteness,
+then independently matches all 26 positions and 47 latents at its first,
+middle and final frames against the source. Evaluation also compares original
+centroid velocities at those three frames. It is not an exhaustive scan and does not prove that the
+source data or the unsampled windows are correct.
+
+Older files may lack `source_case` and/or `start_t`. In particular, the existing
+local training, validation and evaluation files lack both, so they cannot pass
+the source comparison as-is. Regenerate them with the updated writers or recover
+and independently verify the exact historical provenance before adding it; do
+not infer it from relative time or assume a seed reproduces historical sampling.
+Regeneration can consume substantial disk space and may produce different data;
+the test does not modify existing HDF5 files. Training and validation are sampled
+independently from the same source, so overlap between the splits is possible.
+
+### Centroid error and persistence comparison
+
+`compare_v1_baselines.py` evaluates reproducibly sampled HDF5 rows against
+their final-frame original velocities. It compares the v1 teacher-forced
+next-token prediction, the decoded latent at the same position in the previous
+frame (one-step persistence), and the decoded final-frame latent (paired
+autoencoder reconstruction). It also plots the separate-cohort centroid
+reference from `documentation/Results.MD`. The historical `origin/LFM`
+persistence study instead repeats the last observed frame over multiple
+forecast horizons and uses decoded targets; this is not a reproduction of that
+study or a formal stationarity test.
+
+For example, from the project root (use only trusted checkpoints):
+
+```bash
+python transformer/compare_v1_baselines.py \
+  --eval-h5 /Users/kkreth/PycharmProjects/data/transformer_evaluation/evaluation_data.h5 \
+  --output-dir performance_experiments/v1_baseline_1000 \
+  --samples 1000 --seed 42 --device mps
+```
+
+Choose a new output directory; existing results are not overwritten. Use
+`--device cpu` when MPS is unavailable. The output contains two plots, per-row
+errors and indices in CSV, and metric definitions, inputs and aggregates in
+JSON. Global centroid L2 is the root mean squared vector error; global RMSE is
+the root mean squared component error; MAE is the mean absolute component error.
+All are in m/s. Per-sequence L2 in the distribution plot is instead the mean
+of the 26 vector norms.
+
+The recorded 1,000-row run produced global RMSE of 0.006282 m/s for v1,
+0.002361 for persistence and 0.000267 for paired reconstruction. The separate
+`Results.MD` reference is 0.030988 m/s; its discrepancy with the paired
+reconstruction has not been explained and should not be attributed to the
+transformer. The model sees earlier true positions in the target frame, whereas
+persistence does not, so this is not an equal-information forecast comparison.
+The existing HDF5 lacks source provenance; unique sampled rows are not
+necessarily independent physical windows or held-out cases. These results do
+not establish correctness of the underlying data or checkpoints.
+
+### Autoregressive 1–20 frame pilot
+
+`compare_v1_rollout.py` uses 60 observed frames and generates all 26 positions
+autoregressively for each of the next 20 frames. Persistence repeats the last
+observed frame at every horizon. Transformer, decoded persistence and decoded
+target (autoencoder reconstruction) are scored against the physical centroid
+originals at each forecast frame. The CSV and figure report all three metrics at
+every horizon. The script requires `originals_all_frames` and does not fall back
+to decoded targets as truth.
+
+Existing evaluation files have only final-frame originals and cannot be scored
+at earlier horizons without source data. Their missing provenance also prevents
+reliably backfilling those values. Generate a **new** evaluation file from the
+source latent files; the writer overwrites its output path, and a failure can
+leave a partial file. Do not point it at your existing file:
+
+```bash
+python transformer/Ordered_150_Prepare_Evaluation_Dataset.py \
+  --input-root /Users/kkreth/PycharmProjects/data/Final_Cubed_OG_Data_wLatent \
+  --output-h5 /path/to/new_evaluation_data.h5 --num-samples 1000 --seed 42
+```
+
+The new samples need not match the old file. Validate their provenance against
+the source before drawing conclusions. The extra float32 originals use about
+24 KiB per 80-frame sample, before HDF5 overhead.
+
+An earlier eight-window pilot is in `performance_experiments/v1_rollout_benchmark`.
+It used decoded targets, not physical originals, as its reference.
+Its 20-step global component RMSE against decoded targets was 0.013064 m/s
+for v1 versus 0.008683 m/s for persistence. This small pilot is not the earlier
+1,000-window study. It took approximately 126 seconds on MPS with batch size 8;
+the corresponding 1,000-window run is approximately 4.4 hours by extrapolation:
+
+```bash
+.venv-og-validation/bin/python transformer/compare_v1_rollout.py \
+  --eval-h5 /path/to/new_evaluation_data.h5 \
+  --output-dir performance_experiments/v1_rollout_1000 \
+  --samples 1000 --seed 42 --batch-size 8 --device mps
+```
+
+Use a new output directory; the script refuses to overwrite results. The
+provenance and separate-cohort baseline limitations above also apply here.
 
 ## Full Pipeline
 

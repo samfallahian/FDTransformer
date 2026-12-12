@@ -1,0 +1,70 @@
+{
+  "sample_indices": [
+    21484,
+    22309,
+    23542,
+    32026,
+    45635,
+    50362,
+    56809,
+    92695,
+    100601,
+    108242,
+    109707,
+    110852,
+    112591,
+    112614,
+    125082,
+    128298,
+    131608,
+    136355,
+    160962,
+    163623,
+    174325,
+    179357,
+    183924,
+    190271,
+    193465,
+    195386,
+    196503,
+    205687,
+    209926,
+    214627,
+    231683,
+    243886
+  ],
+  "seed": 42,
+  "samples": 32,
+  "inputs": {
+    "eval_h5": "/Users/kkreth/PycharmProjects/data/transformer_evaluation/evaluation_data.h5",
+    "checkpoint": "/Users/kkreth/PycharmProjects/FDTransformer/transformer/best_ordered_transformer_v1.pt",
+    "decoder": "/Users/kkreth/PycharmProjects/FDTransformer/transformer/Model_GEN3_05_AttentionSE_absolute_best_scripted.pt"
+  },
+  "device": "mps",
+  "batch_size": 32,
+  "context_frames": 60,
+  "horizons": 1,
+  "reference": "Decoded target latents, not physical originals; intermediate original velocities unavailable.",
+  "forecast_metadata": "Observed fixed per-coordinate xyz and parameter; relative time 60..79; no future features used.",
+  "metric_definitions": {
+    "global_centroid_l2": "sqrt(mean over samples and coordinates of sum of squared component errors)",
+    "global_rmse": "sqrt(mean squared component error)",
+    "global_mae": "mean absolute component error",
+    "mean_vector_l2": "per-sequence mean coordinate vector L2"
+  },
+  "per_horizon_vs_decoded_target": [
+    {
+      "autoregressive_v1": {
+        "global_centroid_l2": 0.033631484473893004,
+        "global_rmse": 0.019417146614248846,
+        "global_mae": 0.013845080771170925
+      },
+      "fixed_persistence": {
+        "global_centroid_l2": 0.0038240385907728483,
+        "global_rmse": 0.002207809709774221,
+        "global_mae": 0.0016355794720732903
+      }
+    }
+  ],
+  "horizon_20_vs_physical_original": null
+}

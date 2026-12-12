@@ -11,6 +11,7 @@ For each point in the window, it stores 52 features:
 
 Additionally, it saves:
 - Original velocities (vx, vy, vz) for the 80th timestep (t_idx=79)
+- Original velocities for every timestep
 - Sample start frame metadata (start_t) and source time metadata (start_time)
 
 The sampling process is designed to align with the validation data from
@@ -143,8 +144,10 @@ def process_and_save(samples, output_path, max_workers=DEFAULT_WORKERS):
         
         # New dataset for original velocities at 80th timestep: (N, 26, 3)
         ds_orig = f.create_dataset('originals', (n, NUM_X, 3), dtype='float32', chunks=(1, NUM_X, 3))
+        ds_orig_all = f.create_dataset('originals_all_frames', (n, NUM_TIME, NUM_X, 3), dtype='float32', chunks=(1, NUM_TIME, NUM_X, 3))
 
         # Metadata datasets for sample start frames/times
+        f.create_dataset('source_case', data=[s['param_set'] for s in samples], dtype=h5py.string_dtype('utf-8'))
         ds_start_t = f.create_dataset('start_t', (n,), dtype='int32')
         ds_start_time = f.create_dataset('start_time', (n,), dtype='float32')
         
@@ -152,6 +155,7 @@ def process_and_save(samples, output_path, max_workers=DEFAULT_WORKERS):
         f.attrs['x_coords'] = X_COORDS
         f.attrs['feature_description'] = f"0-46: latent, 47: x, 48: y, 49: z, 50: relative_time (0-{NUM_TIME-1}), 51: parameter_value"
         f.attrs['originals_description'] = f"Original vx, vy, vz for the {NUM_TIME}th timestep (t_idx={NUM_TIME-1})"
+        f.attrs['originals_all_frames_description'] = "Original vx, vy, vz at every timestep, in x_coords order."
         f.attrs['start_t_description'] = "Absolute start frame index used when sampling each record."
         f.attrs['start_time_description'] = "Source dataframe 'time' value at sample start (fallback: start_t)."
 
@@ -165,7 +169,7 @@ def process_and_save(samples, output_path, max_workers=DEFAULT_WORKERS):
                 # t -> {'df': dataframe, 'yz_cache': {(y,z): (latents, orig_v, start_time)}} or None
                 current_window = {}
 
-                def get_cached_line(frame_entry, y_val, z_val):
+                def get_cached_line(frame_entry, y_val, z_val, t):
                     """Cache per-(time, y, z) extraction to avoid repeated DataFrame filtering/reindexing."""
                     yz_key = (y_val, z_val)
                     yz_cache = frame_entry['yz_cache']
@@ -175,12 +179,22 @@ def process_and_save(samples, output_path, max_workers=DEFAULT_WORKERS):
                     df = frame_entry['df']
                     rows = df[(df['y'] == y_val) & (df['z'] == z_val)]
                     if rows.empty:
-                        yz_cache[yz_key] = None
-                        return None
+                        raise ValueError(f"Missing originals for case {ps}, frame {t}, y={y_val}, z={z_val}: line not found")
+
+                    missing_cols = [col for col in ORIG_V_COLS if col not in rows.columns]
+                    if missing_cols:
+                        raise ValueError(f"Missing originals for case {ps}, frame {t}, y={y_val}, z={z_val}: columns {missing_cols}")
+                    if rows['x'].duplicated().any():
+                        raise ValueError(f"Invalid originals for case {ps}, frame {t}, y={y_val}, z={z_val}: duplicate x coordinates")
 
                     rows = rows.set_index('x').reindex(X_COORDS)
                     latents = np.nan_to_num(rows[LATENT_COLS].to_numpy(dtype='float32'))
-                    orig_v = np.nan_to_num(rows[ORIG_V_COLS].to_numpy(dtype='float32'))
+                    try:
+                        orig_v = rows[ORIG_V_COLS].to_numpy(dtype='float32')
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(f"Invalid originals for case {ps}, frame {t}, y={y_val}, z={z_val}: non-numeric values") from exc
+                    if not np.isfinite(orig_v).all():
+                        raise ValueError(f"Missing or non-finite originals for case {ps}, frame {t}, y={y_val}, z={z_val}")
 
                     start_time_val = None
                     if 'time' in rows.columns:
@@ -214,23 +228,21 @@ def process_and_save(samples, output_path, max_workers=DEFAULT_WORKERS):
                                     # Pre-filter for X_COORDS to save memory and speed up grouping
                                     df = df[df['x'].isin(X_COORDS)]
                                     current_window[t] = {'df': df, 'yz_cache': {}}
-                                except:
-                                    current_window[t] = None
+                                except Exception as exc:
+                                    raise ValueError(f"Cannot read originals for case {ps}, frame {t}: {file_path}") from exc
                             else:
                                 current_window[t] = None
                     
                     # Extract tensor for this sample
                     sample_tensor = np.zeros((NUM_TIME, NUM_X, NUM_FEATURES), dtype='float32')
-                    original_velocities = np.zeros((NUM_X, 3), dtype='float32')
+                    original_velocities = np.empty((NUM_TIME, NUM_X, 3), dtype='float32')
 
                     for t_idx, t in enumerate(needed_times):
                         frame_entry = current_window.get(t)
                         if frame_entry is None:
-                            continue
+                            raise ValueError(f"Missing originals for case {ps}, frame {t}: source file not found")
 
-                        cached_line = get_cached_line(frame_entry, y_val, z_val)
-                        if cached_line is None:
-                            continue
+                        cached_line = get_cached_line(frame_entry, y_val, z_val, t)
 
                         latents, orig_v, start_time_val = cached_line
                         sample_tensor[t_idx, :, :LATENT_DIM] = latents
@@ -244,12 +256,11 @@ def process_and_save(samples, output_path, max_workers=DEFAULT_WORKERS):
                         if t_idx == 0 and start_time_val is not None:
                             sample_start_time = start_time_val
 
-                        # Capture original velocities for the 80th timestep
-                        if t_idx == NUM_TIME - 1:
-                            original_velocities[:] = orig_v
+                        original_velocities[t_idx] = orig_v
                     
                     ds[idx] = sample_tensor
-                    ds_orig[idx] = original_velocities
+                    ds_orig[idx] = original_velocities[-1]
+                    ds_orig_all[idx] = original_velocities
                     ds_start_t[idx] = start_t
                     ds_start_time[idx] = sample_start_time
                     pbar.update(1)

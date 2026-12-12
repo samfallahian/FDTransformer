@@ -1,0 +1,2 @@
+sample_index,horizon,autoregressive_v1_mean_vector_l2,autoregressive_v1_rmse,autoregressive_v1_mae,fixed_persistence_mean_vector_l2,fixed_persistence_rmse,fixed_persistence_mae
+22312,1,0.03764957927736093,0.022749268990569574,0.01863983526299051,0.0024743865991613723,0.0015095497784068314,0.0012887687331292396

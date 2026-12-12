@@ -134,6 +134,33 @@ platform.
 
 ## Version Notes
 
+### 2026-12-11 — Transformer evaluation and physical-centroid rollout
+
+- Added source-provenance validation for transformer datasets and updated new
+  evaluation files to retain physical centroid velocities at every frame.
+  Older datasets lacking provenance cannot be independently source-verified.
+- Added reproducible centroid-only autoencoder, one-step transformer and
+  autoregressive rollout comparisons, with L2, RMSE and MAE results and figures.
+- Completed the 1,000-window physical-centroid rollout on MPS with seed 42,
+  60 context frames and horizons 1–20; 125 batches took 1:27:06. Results are
+  in `performance_experiments/v1_rollout_physical_1000/`. Each horizon compares
+  predictions to the corresponding physical original; persistence repeats the
+  last observed decoded centroid and the autoencoder decodes the target latent.
+  Global metrics at horizons 1 and 20 (m/s; L2 is RMS vector error):
+
+  | Horizon | Method | L2 | RMSE | MAE |
+  | --- | --- | ---: | ---: | ---: |
+  | 1 | Transformer | 0.038841 | 0.022425 | 0.015043 |
+  | 1 | Persistence | 0.004253 | 0.002456 | 0.001728 |
+  | 1 | Autoencoder | 0.000483 | 0.000279 | 0.000190 |
+  | 20 | Transformer | 0.032428 | 0.018722 | 0.013075 |
+  | 20 | Persistence | 0.030154 | 0.017410 | 0.010103 |
+  | 20 | Autoencoder | 0.000478 | 0.000276 | 0.000189 |
+
+  These are aggregate results on the sampled windows, which may overlap; they
+  do not establish performance on independent unseen simulations. The run
+  emitted a PyTorch `torch.jit.load` deprecation warning.
+
 ### 2026-12-10 — OG data validation and compression investigation
 
 - Added read-only checks in `unit_tests/` for the expected cube and latent

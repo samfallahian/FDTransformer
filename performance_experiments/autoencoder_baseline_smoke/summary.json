@@ -1,0 +1,30 @@
+{
+  "sample_count": 8,
+  "population_rows": 250000,
+  "population_cubes": 6500000,
+  "seed": 42,
+  "sampling": "uniform distinct final-frame (evaluation row, position) pairs",
+  "evaluation_h5": "/Users/kkreth/PycharmProjects/data/transformer_evaluation/evaluation_data.h5",
+  "decoder": "/Users/kkreth/PycharmProjects/FDTransformer/transformer/Model_GEN3_05_AttentionSE_absolute_best_scripted.pt",
+  "decoder_sha256": "e6e2988e9830d76ac766936416e754a2d3a39f3c3cd3e27d285de7cc9af4106f",
+  "frames_per_row": 80,
+  "device": "cpu",
+  "units": "m/s",
+  "normalization": {
+    "scale": 2.1675799403481997,
+    "shift": 0.42862809530415474
+  },
+  "definitions": {
+    "global_centroid_l2": "sqrt(mean squared velocity-vector norm)",
+    "mean_centroid_l2": "mean velocity-vector norm",
+    "component_rmse": "sqrt(mean squared component error)",
+    "component_mae": "mean absolute component error"
+  },
+  "limitations": "Only centroid velocities, not full cube reconstruction; evaluation rows lack source provenance and may overlap or contain duplicate physical cubes. Stored latents' encoder checkpoint is unverified.",
+  "metrics": {
+    "global_centroid_l2": 0.0003417360664018976,
+    "mean_centroid_l2": 0.00028159967277253196,
+    "component_rmse": 0.00019730140992893939,
+    "component_mae": 0.00013038467053168765
+  }
+}

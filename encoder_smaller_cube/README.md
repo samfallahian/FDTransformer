@@ -192,12 +192,53 @@ originals to within 3e-8 m/s):
 
 - **It now beats linear PCA:** 3.92e-3 against 4.29e-3 for PCA with 10 components (scaled RMSE).
 - **No overfitting:** the training set's centre L2 is 1.748e-3, against 1.761e-3 on validation.
-- **Against v1** (4.36e-4 centre, 4.68e-4 over 27 points, from the first comparison):
-  the gap narrows from 7.7× to about **4.0×** at the centre, and from 23.8× to
-  about **6.7×** over the 27 points. These ratios are provisional until
-  `compare_encoders.py` is re-run on this model (command below).
+### Confirmed comparison with v1 (`comparisons/latent10_seed42_ft1`)
 
-Compare with v1 on the same centroids:
+Same 100,000 validation centroids from 1,000 source files. The centre is scored
+against physical `original_v*`; unconverted values differ from the originals by
+at most 2.98e-8 m/s. The v2 model's SHA-256 (`095253d8…`) matches the committed
+`runs/latent10_seed42_ft1/best_scripted.pt`. Errors in m/s:
+
+| Metric | v1 5×5×5 → 47 | v2 3×3×3 → 10 | v2 / v1 | First run's v2 / v1 |
+| --- | ---: | ---: | ---: | ---: |
+| Centre `global_centroid_l2` | 4.360e-04 | 1.761e-03 | **4.0** | 7.7 |
+| Centre `mean_centroid_l2` | 3.453e-04 | 1.361e-03 | **3.9** | 8.3 |
+| Centre `component_rmse` | 2.517e-04 | 1.017e-03 | **4.0** | 7.7 |
+| Centre `component_mae` | 1.720e-04 | 6.737e-04 | **3.9** | 8.1 |
+| 27-point `global_centroid_l2` | 4.683e-04 | 3.132e-03 | **6.7** | 23.8 |
+| 27-point `mean_centroid_l2` | 3.647e-04 | 2.290e-03 | **6.3** | 21.9 |
+| 27-point `component_rmse` | 2.704e-04 | 1.808e-03 | **6.7** | 23.8 |
+| 27-point `component_mae` | 1.812e-04 | 1.135e-03 | **6.3** | 21.8 |
+| RMSE, 81 values (scaled) | 5.860e-04 | 3.919e-03 | **6.7** | 23.9 |
+
+The centre metrics are identical to the ones `train.py` reported, which
+confirms that scoring against unconverted cube values and against physical
+originals agree.
+
+**Interpretation.**
+
+1. **v1 still reconstructs better, by 4× at the centre and 6–7× over the cube.**
+   The comparison favours v1, for three reasons:
+   - v1 may have trained on these frames;
+   - v1 trained on 20× more rows (2M vs 100k) for far longer;
+   - v1 has 4.7× more latents in absolute terms, though the same number per
+     point (0.38 per point for v1, 0.37 for v2).
+2. **v2 is better at the centre than at the edges.** Its centre error is 1.8×
+   lower than its 27-point error; v1's is nearly uniform (0.93×). The centre is
+   what the transformer is scored on, so the smaller cube puts its accuracy
+   where it matters.
+3. **Reconstruction is not the bottleneck for forecasting.** v2's centre error
+   (1.76e-3 m/s) is about 20× below the v1 transformer's forecast error (~3–4e-2
+   m/s). It is also 2.4× below persistence's error at horizon 1 (4.3e-3 m/s).
+   If a small-cube transformer forecasts worse than v1, the cause will be the
+   dynamics it learns, not the reconstruction ceiling. The 4× encoder gap is
+   therefore acceptable for step 4.
+4. **The remaining gap is probably data and optimisation.** Train and validation
+   errors are nearly equal, and the model beat PCA-10 only after tuning. More
+   training rows or a from-scratch run with input standardisation are the likely
+   ways to close it further, if needed.
+
+To reproduce the comparison:
 
 ```bash
 cd /Users/kkreth/PycharmProjects/FDTransformer
@@ -224,7 +265,6 @@ This took 18.2 min (about 3.6 s per epoch).
 
 ## Not done yet
 
-- Re-run `compare_encoders.py` on `runs/latent10_seed42_ft1` (command above).
 - Further gains (input standardisation, a wider model) would need a from-scratch
   run, because both break warm-start compatibility.
 - Re-encoding the transformer windows with this encoder (`transformer_smaller_cube/`).

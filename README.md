@@ -190,8 +190,7 @@ Across all three sizes:
 2. ✅ Train a first small-cube encoder and compare it with v1 on the same centroids.
 3. ✅ Tune the small-cube encoder: the warm-started run (`runs/latent10_seed42_ft1`)
    halves the centre error and beats PCA-10.
-   ⏳ Re-run `compare_encoders.py` on it to confirm the v1 ratio (command in
-   `encoder_smaller_cube/README.md`).
+   ✅ Confirmed against v1 on the same centroids: 4.0× at the centre, 6.7× over 27 points.
 4. ☐ Re-encode the v1 transformer windows with the small encoder; train and evaluate `transformer_smaller_cube`.
 5. ☐ Build centroid-only windows (normalised with training-set statistics); train and evaluate `transformer_centroid_only`.
 6. ☐ Write up the three-way comparison: accuracy against persistence, and training cost.
@@ -231,10 +230,26 @@ dropout and 300 epochs (18.2 min on MPS, converged). Validation, in m/s:
 
 The centre error is 47% lower than the first run, and the 27-point error is 72%
 lower. The scaled RMSE over 81 values (3.92e-3) now beats PCA-10, and train and
-validation errors are nearly equal, so there is no overfitting. Against v1 the
-centre gap narrows from 7.7× to about 4.0×, and the 27-point gap from 23.8× to
-about 6.7×. These ratios are provisional until `compare_encoders.py` is re-run
-on this model. Full tables, the probe sweep and the commands are in
+validation errors are nearly equal, so there is no overfitting. 
+
+**Confirmed comparison with v1** (`encoder_smaller_cube/comparisons/latent10_seed42_ft1`,
+same 100,000 centroids, centre against physical originals, m/s):
+
+| Metric | v1 5×5×5 → 47 | v2 3×3×3 → 10 | v2 / v1 (first run) |
+| --- | ---: | ---: | ---: |
+| Centre global L2 | 4.360e-04 | 1.761e-03 | **4.0** (7.7) |
+| Centre mean L2 | 3.453e-04 | 1.361e-03 | **3.9** (8.3) |
+| Centre RMSE | 2.517e-04 | 1.017e-03 | **4.0** (7.7) |
+| Centre MAE | 1.720e-04 | 6.737e-04 | **3.9** (8.1) |
+| 27-point global L2 | 4.683e-04 | 3.132e-03 | **6.7** (23.8) |
+
+Interpretation: v1 still reconstructs 4× better at the centre, with a v1-favoured
+setup (possible training overlap, 20× more training rows). The small encoder's
+centre error is about 20× below the v1 transformer's forecast error (~3–4e-2
+m/s), so the reconstruction ceiling will not limit a small-cube transformer. The
+small cube concentrates its accuracy at the centre: its centre error is 1.8×
+lower than its 27-point error, while v1's is nearly uniform. This is good enough
+to move on to step 4. Full tables, interpretation and commands are in
 `encoder_smaller_cube/README.md`.
 
 ## Version Notes
@@ -260,7 +275,11 @@ on this model. Full tables, the probe sweep and the commands are in
   probes chose lr 1e-3, batch 256, dropout 0 and cosine LR for the next run.
 - Warm-started run `runs/latent10_seed42_ft1` (300 epochs, 18.2 min): centre
   global L2 1.761e-3 m/s (−47%), 27-point global L2 3.132e-3 m/s (−72%). Scaled
-  RMSE 3.92e-3 beats PCA-10. Provisional gap to v1: about 4.0× at the centre.
+  RMSE 3.92e-3 beats PCA-10.
+- Confirmed with `compare_encoders.py` on the same 100k centroids (centre
+  against physical originals): v2/v1 = 4.0× at the centre (was 7.7×) and 6.7×
+  over 27 points (was 23.8×). Reconstruction is about 20× below the v1 forecast
+  error, so the next step is the small-cube transformer.
 
 ### 2026-12-11 — Longer physical-centroid rollout
 

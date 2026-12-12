@@ -79,3 +79,41 @@ def validate_frame(df, path, require_latent=False):
     if all(c in df for c in ("x", "y", "z")) and df.duplicated(["x", "y", "z"]).any():
         errors.append("duplicate centroid coordinates")
     return errors
+
+DEFAULT_SAMPLE = 30
+DEFAULT_SEED = 20261212
+
+
+def sample_files(files, root, environ=None):
+    """Files to scan: a seeded sample stratified by case (default), or all of them with OG_DATA_FULL=1.
+
+    Per case, the first and last frame are always included, then the rest of the budget is drawn at
+    random, so every case and both ends of its time range are checked. Environment:
+    OG_DATA_FULL=1 (scan everything), OG_DATA_SAMPLE (total files, default 30), OG_DATA_SEED.
+    Returns (selected files, description of the mode).
+    """
+    import os
+    import random
+    env = os.environ if environ is None else environ
+    files = sorted(files)
+    if env.get("OG_DATA_FULL", "") not in ("", "0"):
+        return files, f"full scan of all {len(files)} files"
+    budget = int(env.get("OG_DATA_SAMPLE", DEFAULT_SAMPLE))
+    seed = int(env.get("OG_DATA_SEED", DEFAULT_SEED))
+    if budget < 1:
+        raise ValueError("OG_DATA_SAMPLE must be >= 1")
+    if budget >= len(files):
+        return files, f"all {len(files)} files (sample size {budget} >= file count)"
+    root = Path(root)
+    cases = {}
+    for f in files:
+        cases.setdefault(f.relative_to(root).parent, []).append(f)
+    rng = random.Random(seed)
+    chosen = set()
+    for case_files in cases.values():
+        chosen.update({case_files[0], case_files[-1]})
+    chosen = set(sorted(chosen)[:budget]) if len(chosen) > budget else chosen
+    rest = [f for f in files if f not in chosen]
+    chosen.update(rng.sample(rest, budget - len(chosen)))
+    return sorted(chosen), (f"seeded sample of {len(chosen)} of {len(files)} files across {len(cases)} cases "
+                            f"(seed {seed}; first + last frame of each case; OG_DATA_FULL=1 scans all)")

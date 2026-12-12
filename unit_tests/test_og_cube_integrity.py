@@ -1,4 +1,8 @@
-"""Explicit, read-only checks of cube values against filtered source data."""
+"""Explicit, read-only checks of cube values against filtered source data.
+
+The zero-neighbour scan uses a seeded sample of latent files stratified by case by
+default (see ``og_data_validation.sample_files``); set OG_DATA_FULL=1 to scan every file.
+"""
 
 import os
 import random
@@ -14,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "og_data_prep"))
 sys.path.insert(0, str(ROOT / "unit_tests"))
 from pipeline_config import get_paths
-from og_data_validation import LABELS, VELOCITY_COLUMNS, output_files
+from og_data_validation import LABELS, VELOCITY_COLUMNS, output_files, sample_files
 from og_progress import progress, status
 
 
@@ -88,7 +92,8 @@ class TestExistingCubeIntegrity(unittest.TestCase):
         paths = get_paths(os.environ.get('OG_DATA_CONFIG'))
         source_root = Path(paths['cubed_data_dir'])
         latent_root = Path(paths['final_latent_data_dir'])
-        files = output_files(latent_root)
+        files, mode = sample_files(output_files(latent_root), latent_root)
+        status(f'Zero-neighbor scan: {mode}')
         mapping = pd.read_csv(paths['cube_mapping_csv'])
         for path in progress(files, latent_root, 'Zero-neighbor scan'):
             source_path = source_root / path.relative_to(latent_root)

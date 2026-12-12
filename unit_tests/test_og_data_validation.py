@@ -9,7 +9,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from og_data_validation import (
     LATENT_COLUMNS, METADATA_COLUMNS, VELOCITY_COLUMNS,
-    coverage_errors, output_files, validate_frame,
+    coverage_errors, output_files, sample_files, validate_frame,
 )
 
 
@@ -54,6 +54,23 @@ class TestOGDataValidation(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "No .pkl.gz"):
                 output_files(directory)
         self.assertEqual(["empty DataFrame"], validate_frame(pd.DataFrame(), "0001.pkl.gz"))
+
+    def test_sample_files_is_seeded_stratified_and_switchable(self):
+        root = Path("/data")
+        files = [root / c / f"{t:04d}.pkl.gz" for c in ("3p6", "7p8", "10p4") for t in range(1, 1201)]
+        picked, mode = sample_files(files, root, {})
+        self.assertEqual(len(picked), 30)
+        self.assertIn("seeded sample", mode)
+        for c in ("3p6", "7p8", "10p4"):
+            self.assertIn(root / c / "0001.pkl.gz", picked)
+            self.assertIn(root / c / "1200.pkl.gz", picked)
+        self.assertEqual(picked, sample_files(files, root, {})[0])
+        self.assertNotEqual(picked, sample_files(files, root, {"OG_DATA_SEED": "1"})[0])
+        self.assertEqual(len(sample_files(files, root, {"OG_DATA_SAMPLE": "5"})[0]), 5)
+        self.assertEqual(sample_files(files, root, {"OG_DATA_FULL": "1"})[0], sorted(files))
+        self.assertEqual(len(sample_files(files[:10], root, {})[0]), 10)
+        with self.assertRaises(ValueError):
+            sample_files(files, root, {"OG_DATA_SAMPLE": "0"})
 
 
 if __name__ == "__main__":

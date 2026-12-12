@@ -1,4 +1,10 @@
-"""Run explicitly to check the configured existing OG data files."""
+"""Check the configured existing OG data files.
+
+File coverage (every expected frame present and correctly named) is always checked in
+full: it only lists directories. Reading and validating file contents uses a seeded
+sample stratified by case by default (see ``og_data_validation.sample_files``); set
+OG_DATA_FULL=1 to read every file (~12,000 files, slow).
+"""
 
 import os
 import sys
@@ -12,7 +18,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(PROJECT_ROOT / "og_data_prep"))
 sys.path.insert(0, str(PROJECT_ROOT / "unit_tests"))
 from pipeline_config import get_paths
-from og_data_validation import coverage_errors, output_files, validate_frame
+from og_data_validation import coverage_errors, output_files, sample_files, validate_frame
 from og_progress import progress, status
 
 
@@ -29,7 +35,9 @@ class TestOGDataPrepOutput(unittest.TestCase):
         errors = coverage_errors(root, files, paths[source_key])
         for error in errors:
             status(error, "error")
-        for path in progress(files, root, f"{stage.capitalize()} structure scan"):
+        scan, mode = sample_files(files, root)
+        status(f"{stage.capitalize()} structure scan: {mode}")
+        for path in progress(scan, root, f"{stage.capitalize()} structure scan"):
             try:
                 frame = pd.read_pickle(path, compression="gzip")
                 problems = validate_frame(frame, path, require_latent=stage == "latent")
@@ -39,7 +47,7 @@ class TestOGDataPrepOutput(unittest.TestCase):
                 status(f"{path}: {problem}", "error")
             errors.extend(f"{path}: {problem}" for problem in problems)
         self.assertFalse(errors, "\n" + "\n".join(errors))
-        status(f"Validated {len(files)} {stage} files in {root}", "success")
+        status(f"Coverage checked for {len(files)} files; contents validated for {len(scan)} {stage} files in {root}", "success")
 
 
 if __name__ == "__main__":

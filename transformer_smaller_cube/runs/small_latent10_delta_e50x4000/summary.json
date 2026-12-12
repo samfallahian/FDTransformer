@@ -1,0 +1,124 @@
+{
+  "epochs_completed": 6,
+  "best_epoch": 3,
+  "best_val_loss": 4.117307742092689e-05,
+  "steps": 750,
+  "device": "mps",
+  "parameters": 4772874,
+  "model_config": {
+    "LATENT_DIM": 10,
+    "INPUT_DIM": 15,
+    "EMBED_SIZE": 256,
+    "N_HEADS": 8,
+    "N_LAYERS": 6,
+    "DROPOUT": 0.1,
+    "BIAS": true,
+    "NUM_TIME": 80,
+    "NUM_X": 26
+  },
+  "objective": "delta",
+  "train_pool": 250000,
+  "windows_per_epoch": 4000,
+  "val_windows": 400,
+  "effective_batch": 32,
+  "v1_protocol": {
+    "effective_batch": 2051,
+    "physical_batch": 7,
+    "accum_steps": 293,
+    "epochs": 100,
+    "windows": 250000,
+    "lr": 0.0001,
+    "device": "cuda",
+    "best_val_latent_mse_v1_space": 8.517e-05
+  },
+  "start": {
+    "mode": "warm_start",
+    "path": "/Users/kkreth/PycharmProjects/FDTransformer/transformer_smaller_cube/runs/small_latent10_e50x4000/best.pt",
+    "epoch": 11,
+    "sha256": "e82afab5ddf2bbce65b811a32b802880c2f11f6d789c45ee80649f1c139fda7a",
+    "source_objective": "absolute",
+    "output_head_zeroed": true
+  },
+  "field": {
+    "dir": "/Users/kkreth/PycharmProjects/data/transformer_smaller_cube/field_latent10_ft1",
+    "encoder_sha256": "095253d8cdb049f2a4892308aea5aa25faf9bd3ef17e45ec5a1811fbc30de358"
+  },
+  "latest_validation_m_per_s": {
+    "all_frames": {
+      "transformer": {
+        "global_centroid_l2": 0.0044102803569257415,
+        "mean_centroid_l2": 0.0036948076473709173,
+        "component_rmse": 0.0025462765512727953,
+        "component_mae": 0.001808239764527593
+      },
+      "persistence": {
+        "global_centroid_l2": 0.0041782451458670985,
+        "mean_centroid_l2": 0.0034931364096157645,
+        "component_rmse": 0.002412310959706618,
+        "component_mae": 0.001700981026838385
+      },
+      "latent_persistence": {
+        "global_centroid_l2": 0.004400143667327674,
+        "mean_centroid_l2": 0.0036801923578704578,
+        "component_rmse": 0.0025404241308046604,
+        "component_mae": 0.0017995853902704518
+      },
+      "reconstruction": {
+        "global_centroid_l2": 0.001827630547158636,
+        "mean_centroid_l2": 0.0014104553357122517,
+        "component_rmse": 0.001055182988381221,
+        "component_mae": 0.000700619672313171
+      }
+    },
+    "final_frame": {
+      "transformer": {
+        "global_centroid_l2": 0.0043998923245643935,
+        "mean_centroid_l2": 0.0036926823523323175,
+        "component_rmse": 0.0025402790179926207,
+        "component_mae": 0.0018152546468661235
+      },
+      "persistence": {
+        "global_centroid_l2": 0.004224203715116512,
+        "mean_centroid_l2": 0.0035170673557904197,
+        "component_rmse": 0.0024388451520343355,
+        "component_mae": 0.0017145470364975932
+      },
+      "latent_persistence": {
+        "global_centroid_l2": 0.004388983498804471,
+        "mean_centroid_l2": 0.003676711839251565,
+        "component_rmse": 0.0025339808045035865,
+        "component_mae": 0.0018055220043188336
+      },
+      "reconstruction": {
+        "global_centroid_l2": 0.001794823027351391,
+        "mean_centroid_l2": 0.0013956556019175316,
+        "component_rmse": 0.0010362415579890647,
+        "component_mae": 0.0006930270363996428
+      }
+    }
+  },
+  "metric_definitions": "encoder_smaller_cube/metrics.py (performance_experiments/autoencoder_baseline.errors); teacher-forced next-token; persistence = true velocity, same x, previous frame; latent_persistence = decoded latent, same x, previous frame (same codec error as the transformer; headline criterion); reconstruction = decoded true latent (encoder ceiling)",
+  "args": {
+    "field_dir": "/Users/kkreth/PycharmProjects/data/transformer_smaller_cube/field_latent10_ft1",
+    "train_index": "/Users/kkreth/PycharmProjects/data/transformer_smaller_cube/train_windows_all.npz",
+    "val_index": "/Users/kkreth/PycharmProjects/data/transformer_smaller_cube/val_windows_2000.npz",
+    "output_dir": "transformer_smaller_cube/runs/small_latent10_delta_e50x4000",
+    "decoder": "None",
+    "init_from": "transformer_smaller_cube/runs/small_latent10_e50x4000/best.pt",
+    "resume": "None",
+    "predict_delta": "True",
+    "epochs": "50",
+    "windows_per_epoch": "4000",
+    "val_windows": "400",
+    "batch_size": "8",
+    "accum_steps": "4",
+    "lr": "0.0001",
+    "scheduler": "none",
+    "warmup_steps": "0",
+    "min_lr": "1e-06",
+    "num_workers": "0",
+    "seed": "42",
+    "device": "mps",
+    "no_progress": "False"
+  }
+}

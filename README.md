@@ -38,6 +38,21 @@ the default `torch` package does not provide GPU support. The training and
 evaluation scripts choose CUDA first, then Apple MPS, then CPU when `device` is
 set to `auto`.
 
+### Tests
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python -m pytest -q unit_tests
+```
+
+The suite takes about 40 s. The existing-data checks (`test_og_data_prep_output.py`,
+`test_og_cube_integrity.py`) always check file coverage (all 12,000 frames present
+and correctly named) in full. They read file *contents* from a seeded sample of 30
+files that includes each case's first and last frame. Set `OG_DATA_FULL=1` to read
+every file (~500 GB, slow; for audits after regenerating data), `OG_DATA_SAMPLE=N`
+for a larger sample, or `OG_DATA_SEED` for a different one.
+`test_transformer_data.py` needs the v1 HDF5 files (`TRANSFORMER_*_H5`) and fails
+without them.
+
 ## Configuration
 
 Each pipeline area uses a local JSON config:
@@ -203,6 +218,7 @@ both baselines:
 | --- | --- | --- |
 | **Latent persistence** (headline) | decoded latent of the same x, previous frame | the transformer adds skill beyond copying, with the codec error held equal on both sides |
 | **True persistence** | true velocity of the same x, previous frame | the whole system (codec + transformer) beats the no-skill forecast in physical terms |
+| **Linear** (least squares in latent space) | last 3 same-x changes + the x-1 neighbour's current-frame change | the transformer beats a model a reviewer would try first; the real bar |
 
 Latent persistence isolates the transformer's contribution without counting the
 known encoder loss against it. True persistence keeps the physical claim honest.
@@ -258,6 +274,18 @@ frame through 6 layers before it can add dynamics. With `--predict-delta`, the
 model outputs a change added to the same-x previous-frame latent and the head
 starts at zero, so training starts exactly at latent persistence.
 
+**Scaling finding (2026-12-12).** The delta run still learned nothing (−0.25%
+vs latent persistence after 750 steps, train loss flat), yet a least-squares
+linear model reaches 2.10e-3 m/s, 52% better than latent persistence. The signal
+exists. The raw tokens hide it: latents (std ~0.05, changes ~0.006) sit next to
+raw metadata (x std 29, rel_time std 23), which also repeats the model's own
+position/time embeddings. v1 builds its tokens the same way. With `--normalize`
+(standardised inputs, output in units of the typical change), the model beats
+latent persistence by 4.6%, and true persistence too, after 75 steps.
+Caveat: much of the linear model's gain uses the x-1 neighbour in the current
+frame, which is true data only under teacher forcing. History alone gains ~6%,
+so free-running results will be harder.
+
 ### Roadmap
 
 1. ✅ Build the small-cube dataset (100k train + 100k validation, frame-file-disjoint).
@@ -270,9 +298,12 @@ starts at zero, so training starts exactly at latent persistence.
    validation windows recovered and verified. ✅ Trainer ready (v1 model class,
    unmodified). ✅ Run 1, absolute objective (`runs/small_latent10_e50x4000`):
    stopped after 11 epochs, still 8× worse than persistence. ✅ `--predict-delta`
-   objective and latent-persistence baseline added. ⏳ Run 2, delta objective,
-   warm-started from run 1 (`runs/small_latent10_delta_e50x4000`, 50 epochs ×
-   4,000 windows, ~9.5 h on MPS; command in `transformer_smaller_cube/README.md`).
+   objective and latent-persistence baseline added. ✅ Run 2, delta objective,
+   warm-started from run 1: stopped after 6 epochs, no learning (input scaling).
+   ✅ `--normalize` and a logged linear baseline added; smoke check beats both
+   persistence baselines after 75 steps. ⏳ Run 3, delta + normalized, from
+   scratch (`runs/small_latent10_delta_norm_e50x4000`, 50 epochs × 4,000 windows,
+   ~9.5 h on MPS; command in `transformer_smaller_cube/README.md`).
    Then free-running rollouts scored like `transformer/compare_v1_rollout.py`,
    against both persistence baselines.
    **Budget caveat:** v1 used effective batch 2,051 over 100 epochs × 250k
@@ -284,9 +315,9 @@ starts at zero, so training starts exactly at latent persistence.
    windows, against both persistence baselines. This tells representation and
    rollout problems apart (point 2 above).
 6. ☐ Large-size (v1) control trained at the same reduced budget as the small
-   cube, for a fair equal-compute comparison. If the delta objective helps the
-   small cube, train the control with it too, so the objective is not confounded
-   with the input size.
+   cube, for a fair equal-compute comparison. Train the control with the same
+   delta objective and normalized scaling, so neither is confounded with the
+   input size (v1's published numbers use raw scaling and the absolute objective).
 7. ☐ Centroid-only (`transformer_centroid_only/`). Reuse the latent field's
    stored centre velocities and the recovered v1 window index; no new data pass
    is needed. Train and evaluate it the same way.
@@ -351,6 +382,31 @@ to move on to step 4. Full tables, interpretation and commands are in
 `encoder_smaller_cube/README.md`.
 
 ## Version Notes
+
+### 2026-12-12 — Normalized scaling and a linear baseline
+
+- Test suite: the two existing-data scans now read a seeded, case-stratified
+  sample of 30 files by default (`OG_DATA_FULL=1` for all). File coverage is
+  still checked in full. The suite runs in ~40 s instead of timing out.
+- Run 2 (delta, warm-started from run 1) stopped after 6 epochs: val latent MSE
+  flat at 4.12e-5, gain vs latent persistence −0.30% to −0.03%. No learning.
+- Diagnostic (least squares on the same windows): history + x-1 neighbour
+  reaches 1.84e-3 m/s in true velocity and 2.10e-3 decoded from latent space,
+  ~52–57% better than persistence. History alone gains only ~6%. Linear
+  extrapolation in time is 19% worse than persistence.
+- Cause: raw token scaling. Latents (std ~0.05, change ~0.006) sit next to raw x
+  (std 29), rel_time (std 23), y, z and param. x and rel_time are redundant with
+  the model's own embeddings.
+- `train.py --normalize`: standardised token features, with the output expressed in
+  units of the typical change (same-x frame-to-frame, or x-to-x for frame-0
+  targets, or the latent std in absolute mode). Reported losses stay in latent
+  units.
+- Linear baseline (least squares; last 3 same-x changes + x-1 current-frame
+  change) and reference stats fitted on 1,000 training windows at start-up,
+  stored in checkpoints, and logged as a fourth validation reference with all
+  four metrics.
+- Smoke check, from scratch: +2.1% / +3.3% / +4.6% vs latent persistence after
+  25 / 50 / 75 steps, and beats true persistence at step 75.
 
 ### 2026-12-12 — Delta objective and latent-persistence baseline
 

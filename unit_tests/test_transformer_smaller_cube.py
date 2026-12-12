@@ -12,7 +12,8 @@ from transformer_smaller_cube.build_latent_field import main as build_main
 from transformer_smaller_cube.common import (NUM_TIME, NUM_X, NUM_Y, NUM_Z, SEQ_LEN, X_COORDS, Y_COORDS, Z_COORDS,
                                              LatentField, case_name)
 from transformer_smaller_cube.index_v1_windows import main as index_main
-from transformer_smaller_cube.train import ModelConfig, OrderedTransformerV1, predict, zero_head
+from transformer_smaller_cube.train import (ModelConfig, OrderedTransformerV1, fit_reference, linear_features, linear_predict,
+                                            make_norm, predict, zero_head)
 from transformer_smaller_cube.train import main as train_main
 
 T = 85
@@ -142,6 +143,22 @@ def test_index_train_resume(tmp_path):
     with pytest.raises(ValueError):
         train_main([*base[:7], str(tmp_path / "bad"), *base[8:], "--epochs", "1", "--init-from", str(delta / "best.pt")])
 
+    # --normalize: from scratch, linear baseline logged, normalize mismatches refused
+    nrm = tmp_path / "norm"
+    nbase = [*base[:7], str(nrm), *base[8:], "--predict-delta", "--normalize", "--reference-windows", "2"]
+    train_main(nbase + ["--epochs", "1"])
+    s = json.loads((nrm / "summary.json").read_text())
+    assert s["scaling"] == "normalized" and s["reference"]["windows"] == 2 and len(s["reference"]["token_std"]) == 15
+    assert set(s["latest_validation_m_per_s"]["final_frame"]) == {"transformer", "persistence", "latent_persistence", "linear", "reconstruction"}
+    assert "final_linear_global_centroid_l2" in open(nrm / "history.csv").readline()
+    with pytest.raises(ValueError):
+        train_main([a for a in nbase if a != "--normalize"] + ["--epochs", "2", "--resume", str(nrm / "last.pt")])
+    train_main(nbase + ["--epochs", "2", "--resume", str(nrm / "last.pt")])
+    assert json.loads((nrm / "summary.json").read_text())["epochs_completed"] == 2
+    with pytest.raises(ValueError):
+        train_main([*base[:7], str(tmp_path / "bad2"), *base[8:], "--epochs", "1", "--predict-delta",
+                    "--init-from", str(nrm / "best.pt")])                   # normalized weights into a raw run
+
 
 def test_delta_zero_head_is_persistence():
     torch.manual_seed(0)
@@ -173,3 +190,38 @@ def test_zero_delta_ties_latent_persistence(tmp_path):
     for scope in ("all_frames", "final_frame"):
         assert met[scope]["transformer"] == pytest.approx(met[scope]["latent_persistence"], rel=1e-6)
         assert met[scope]["latent_persistence"] != pytest.approx(met[scope]["persistence"], rel=1e-6)
+
+
+def test_linear_features_alignment():
+    torch.manual_seed(1)
+    z = torch.randn(2, NUM_TIME, NUM_X, 10, dtype=torch.float64)
+    f = linear_features(z, k=3)                                          # (2, 79, 26, 41); index f predicts frame f+1
+    assert f.shape == (2, NUM_TIME - 1, NUM_X, 41)
+    t, x = 10, 7
+    fi = t - 1
+    torch.testing.assert_close(f[:, fi, x, 0:10], z[:, t - 1, x] - z[:, t - 2, x])
+    torch.testing.assert_close(f[:, fi, x, 20:30], z[:, t - 3, x] - z[:, t - 4, x])
+    torch.testing.assert_close(f[:, fi, x, 30:40], z[:, t, x - 1] - z[:, t - 1, x - 1])   # neighbour, current frame
+    assert (f[:, fi, 0, 30:40] == 0).all() and (f[:, 0, x, 10:30] == 0).all() and (f[..., 40] == 1).all()
+
+
+def test_fit_reference_recovers_linear_rule_and_norm_zero_is_persistence():
+    torch.manual_seed(2)
+    windows = []
+    for _ in range(6):                                                   # z_t = z_{t-1} + 0.5 (z_{t-1} - z_{t-2}) + noise
+        z = torch.zeros(NUM_TIME, NUM_X, 10)
+        z[1] = 0.01 * torch.randn(NUM_X, 10)
+        for t in range(2, NUM_TIME):
+            z[t] = z[t - 1] + 0.5 * (z[t - 1] - z[t - 2]) + 0.01 * torch.randn(NUM_X, 10)
+        meta = torch.randn(NUM_TIME, NUM_X, 5) * 30
+        windows.append((torch.cat([z, meta], -1).reshape(SEQ_LEN, 15), torch.zeros(SEQ_LEN, 3)))
+    ref = fit_reference(windows, 10, 3, progress=False)
+    torch.testing.assert_close(ref["linear_weights"][:10], 0.5 * torch.eye(10), atol=0.05, rtol=0)
+    assert ref["in_std"][10:].min() > 10 and ref["temporal_change_std"].shape == (10,)
+    tokens = torch.stack([w[0] for w in windows[:2]])
+    assert linear_predict(tokens, ref["linear_weights"], 10).shape == (2, SEQ_LEN - NUM_X, 10)
+    model = OrderedTransformerV1(ModelConfig(10)).eval()
+    zero_head(model)
+    with torch.no_grad():
+        pred = predict(model, tokens, 10, True, make_norm(ref, 10, True, torch.device("cpu")))
+    torch.testing.assert_close(pred[:, NUM_X - 1:], tokens[:, :SEQ_LEN - NUM_X, :10], rtol=0, atol=0)

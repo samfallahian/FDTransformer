@@ -140,8 +140,63 @@ On the 400 validation windows, with run 1's epoch-11 weights, in m/s:
 Latent persistence is only 3.9% worse than true persistence: the codec error is
 strongly correlated between consecutive frames, so it largely cancels.
 
-**Run 2: delta objective, warm-started from run 1** (keeps the backbone, zeroes
-the head; fresh optimiser; ~9.5 h on MPS for 50 epochs × 4,000 windows):
+**Run 2: delta objective, warm-started from run 1**
+(`runs/small_latent10_delta_e50x4000`, stopped by hand after 6 epochs, 750
+steps). Val latent MSE stayed at the persistence level (4.12e-5 → 4.12e-5), as
+did train loss. The final-frame gain over latent persistence wobbled between
+−0.30% and −0.03%. **It learned nothing**, not even on the training data.
+
+**Diagnosis: the signal is there, but the input scaling hides it.** Simple
+linear predictors on the same 400 validation windows (final frame, m/s;
+`/tmp/delta_diag/diag.py`, folded into the trainer since):
+
+| Predictor | L2 | vs persistence |
+|---|---|---|
+| true persistence | 4.224e-3 | |
+| linear extrapolation in time | 5.022e-3 | 19% worse |
+| least squares, history only (last 8 changes, same x) | 3.967e-3 | 6% better |
+| copy the x-1 neighbour's current-frame change (no fit) | 1.967e-3 | 53% better |
+| least squares, history + x-1 neighbour | 1.837e-3 | 57% better |
+| *latent space, decoded:* least squares, history (3) + neighbour | 2.096e-3 | 52% better than latent persistence; latent MSE 5.3e-6 vs 4.07e-5 |
+
+Raw tokens put latents (std 0.03–0.07, frame-to-frame change ~0.006) next to
+metadata in raw units (x std 29, rel_time std 23, y, z, param up to ~31), so the
+useful signal is ~1e-4 of the input vector. x and rel_time are also redundant:
+the model already adds learned x-position and time embeddings
+(`transformer/transformer_model_v1.py`). On the output side, the delta head had to
+produce corrections of ~0.006 in raw units. v1 builds its tokens the same way.
+
+**Fix: `--normalize`.** It standardises every token feature (training statistics)
+and expresses the output in units of the target's typical change: same-x
+frame-to-frame std for frames 1–79, x-to-x std for frame-0 targets. The model
+class is unchanged. Reference statistics (1,000 training windows, seeded) and the
+**linear baseline** (least squares, last 3 same-x changes + the x-1 neighbour's
+current-frame change) are fitted at start-up, stored in every checkpoint and
+reused on resume. The linear baseline is logged at every validation. Warm-starting
+or resuming across a `--normalize` mismatch is refused.
+
+**Smoke check** (from scratch, `--normalize --predict-delta`, 3 epochs × 800
+windows = 75 steps, 6.5 min; final frame, m/s):
+
+| epoch (step) | transformer L2 | gain vs latent persistence | true persistence | linear |
+|---|---|---|---|---|
+| 1 (25) | 4.298e-3 | +2.08% | not beaten | 2.096e-3 |
+| 2 (50) | 4.244e-3 | +3.31% | not beaten | |
+| 3 (75) | 4.185e-3 | +4.64% | **beaten** (4.224e-3) | |
+
+Scaling, not the objective, was what blocked learning. Run 2 managed −0.25%
+after 750 steps; this run reaches +4.6% after 75.
+
+**Caveat for the paper.** Most of the linear baseline's gain comes from the x-1
+neighbour in the *current* frame. Teacher forcing shows the model that token's
+true value; in a free-running rollout it is the model's own guess, and the first
+token of each frame has no such neighbour. History alone gains ~6%.
+Teacher-forced numbers will therefore flatter rollouts, so the free-running
+evaluation is essential. Report the linear baseline next to both persistence
+baselines.
+
+**Run 3: delta objective + normalized scaling, from scratch** (run 1/2 weights
+were learned on raw scaling and are refused; ~9.5 h on MPS):
 
 ```bash
 cd /Users/kkreth/PycharmProjects/FDTransformer
@@ -149,16 +204,15 @@ caffeinate -i env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python trans
   --field-dir   /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/field_latent10_ft1 \
   --train-index /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/train_windows_all.npz \
   --val-index   /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/val_windows_2000.npz \
-  --output-dir  transformer_smaller_cube/runs/small_latent10_delta_e50x4000 \
-  --init-from   transformer_smaller_cube/runs/small_latent10_e50x4000/best.pt \
-  --predict-delta \
+  --output-dir  transformer_smaller_cube/runs/small_latent10_delta_norm_e50x4000 \
+  --predict-delta --normalize \
   --epochs 50 --windows-per-epoch 4000 --val-windows 400 \
   --batch-size 8 --accum-steps 4 --lr 1e-4 --device mps
 ```
 
-If it stops, resume with the same command, replacing the `--init-from` line with
-`--resume transformer_smaller_cube/runs/small_latent10_delta_e50x4000/last.pt`
-(keep `--predict-delta`: resuming with a mismatched objective is refused).
+If it stops, resume with the same command plus
+`--resume transformer_smaller_cube/runs/small_latent10_delta_norm_e50x4000/last.pt`
+(keep `--predict-delta --normalize`).
 
 ### What to watch
 
@@ -168,16 +222,20 @@ The final-frame line printed after each epoch:
   (~4.39e-3 m/s on the 400 validation windows); the summary line gives the gain in %.
 - **True-persistence figure green:** it is also below true persistence
   (~4.22e-3 m/s), which is the physical claim.
+- **Linear figure green:** it beats the least-squares baseline (~2.10e-3 m/s).
+  The linear baseline is the real target: a transformer that cannot beat a
+  linear model adds nothing a reviewer would accept.
 
 The small cube's room to win at one step is about 3.9e-3 m/s for its learned
 dynamics, after the 1.76e-3 encoder floor (errors add roughly in quadrature).
-With `--predict-delta`, the run starts just above persistence, so the first
-epochs show directly whether the model learns any dynamics at all.
+With `--predict-delta`, the run starts exactly at latent persistence, so the
+first epochs show directly whether the model learns any dynamics at all.
 
 ## Not done yet
 
 - Free-running (autoregressive) rollouts on the v1 evaluation windows, scored
-  like `transformer/compare_v1_rollout.py`. Comparing them with the
+  like `transformer/compare_v1_rollout.py`, against both persistence baselines
+  and a free-running linear baseline. Comparing them with the
   teacher-forced numbers shows whether rollout or representation limits skill.
 - A teacher-forced one-step baseline for v1 on the same validation windows.
 - A large-size (v1) control trained at the same reduced budget.

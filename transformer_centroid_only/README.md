@@ -1,5 +1,8 @@
 # v2 Transformer on Centroid Velocities Only (planned)
 
+> **Three-size study:** this is the **centroid-only (1×1×1)** input size. See "Version 2" in the
+> root `README.md` for all three sizes (large 5×5×5, small 3×3×3, centroid only).
+
 Part of the **v2** study (see the root `README.md`). Status: **planned. There is
 no code here yet.**
 

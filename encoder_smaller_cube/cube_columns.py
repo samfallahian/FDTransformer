@@ -18,3 +18,11 @@ INPUT_DIM = len(SMALL_CUBE_COLUMNS)  # 81
 # match to that ratio; use --latent-dim 8 for 10.1x.
 LATENT_DIM = 10
 CENTER_INDEX = SMALL_CUBE_COLUMNS.index(CENTER_COLUMNS[0])  # first of 3 centre columns
+
+# Full v1 5x5x5 cube order (375 columns) and where the 81 inner columns sit in it.
+FULL_OFFSETS = ("m2", "m1", "0", "p1", "p2")
+FULL_CUBE_COLUMNS = tuple(
+    f"velocity_dx_{dx}_dy_{dy}_dz_{dz}_{c}"
+    for dx in FULL_OFFSETS for dy in FULL_OFFSETS for dz in FULL_OFFSETS for c in COMPONENTS
+)
+INNER_IN_FULL = tuple(FULL_CUBE_COLUMNS.index(c) for c in SMALL_CUBE_COLUMNS)

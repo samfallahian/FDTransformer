@@ -1,5 +1,8 @@
 # GEN3 Autoencoder
 
+> **Three-size study:** this is the **large (5×5×5, v1)** input size. See "Version 2" in the
+> root `README.md` for all three sizes (large 5×5×5, small 3×3×3, centroid only).
+
 This folder trains and validates a PyTorch autoencoder that compresses 375-dimensional velocity cubes into a 47-dimensional latent representation.
 
 The core model definitions live in `models.py`. `BaseAE` defines the common forward pass and loss, while `get_model_by_index()` selects one of ten GEN3 architectures. Model index `4`, `Model_GEN3_05_AttentionSE`, is the production model used by the production training and validation scripts.

@@ -1,5 +1,8 @@
 # v2 Transformer on Small-Cube Latents (planned)
 
+> **Three-size study:** this is the **small (3×3×3)** input size. See "Version 2" in the
+> root `README.md` for all three sizes (large 5×5×5, small 3×3×3, centroid only).
+
 Part of the **v2** study (see the root `README.md`). Status: **planned. There is
 no code here yet**; it depends on a trained `encoder_smaller_cube` model.
 

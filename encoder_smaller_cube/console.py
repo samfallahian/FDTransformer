@@ -51,3 +51,20 @@ def get_logger(name):
         logger.setLevel(logging.INFO)
         logger.propagate = False
     return logger
+
+
+RAINBOW = tuple(f"\033[38;5;{n}m" for n in (196, 208, 226, 46, 51, 21, 129, 201))
+
+
+def rainbow(text):
+    """Colour each visible character in turn through the rainbow (plain text without a TTY)."""
+    if not use_color():
+        return str(text)
+    out, i = [], 0
+    for ch in str(text):
+        if ch.isspace():
+            out.append(ch)
+        else:
+            out.append(f"{BOLD}{RAINBOW[i % len(RAINBOW)]}{ch}")
+            i += 1
+    return "".join(out) + RESET

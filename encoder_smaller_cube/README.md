@@ -1,5 +1,8 @@
 # v2 Small-Cube Encoder (3×3×3)
 
+> **Three-size study:** this is the **small (3×3×3)** input size. See "Version 2" in the
+> root `README.md` for all three sizes (large 5×5×5, small 3×3×3, centroid only).
+
 Part of the **v2** study (see the root `README.md`). The v1 encoder compresses a
 5×5×5 velocity cube (radius 2, 375 values) into 47 latents. This encoder uses
 only the inner 3×3×3 cube (radius 1, 27 points × 3 components = **81 values**)
@@ -30,7 +33,9 @@ files, not m/s.
 - `build_dataset.py` — samples train/validation sets from existing cube files.
 - `models.py` — `SmallCubeAttentionSE`.
 - `train.py` — trains, saves best checkpoint, TorchScript, history and summary.
-- `console.py` — coloured, tqdm-safe logging shared by both scripts.
+- `console.py` — coloured, tqdm-safe logging (and rainbow banners) shared by the scripts.
+- `metrics.py` — error metrics, reusing `performance_experiments/autoencoder_baseline.errors`.
+- `compare_encoders.py` — v1 vs v2 reconstruction error on the same centroids.
 - Tests: `unit_tests/test_encoder_smaller_cube.py`.
 
 ## 1. Build the dataset
@@ -58,20 +63,129 @@ std ≈ 0.109 in scaled units. The script will not overwrite existing outputs.
 ```bash
 python encoder_smaller_cube/train.py \
   --data-dir   /Users/kkreth/PycharmProjects/data/encoder_smaller_cube \
-  --output-dir encoder_smaller_cube/runs/latent10_seed42 \
-  --device auto            # --epochs 500 --patience 50 by default
+  --output-dir encoder_smaller_cube/runs/<new_name> \
+  --device auto
 ```
 
-Both scripts show tqdm progress bars (epochs, batches and validation for
-training; files for the dataset build) and colour-coded log lines: green for a
-new best validation loss, yellow for no improvement. Pass `--no-progress` to hide
-the bars. Colour turns off automatically when output is not a terminal or
-`NO_COLOR` is set. Smoke test: add `--limit 2000 --epochs 3`. `summary.json` reports wall time,
-best epoch, parameter count, and validation RMSE over all 81 values and over the
-centre point only. The centre point is the quantity the transformer is scored
-on. Only load checkpoints you trust (`torch.load` / `torch.jit.load`).
+Defaults match v1: Adam, lr 1e-4, constant LR, batch 4096, dropout 0.2, 500
+epochs, patience 50. Extra options:
+
+- `--init-from runs/<old>/best.pt` warm-starts from earlier weights. Only the
+  weights carry over; the optimiser and LR schedule start fresh. The latent size
+  is taken from the checkpoint. Before training starts, the run logs the loaded
+  model's validation metrics, which proves the weights loaded.
+- `--scheduler {none,cosine,plateau}`, `--warmup-epochs`, `--min-lr`.
+
+A **rainbow banner** says `WARM START from …` or `TRAINING FROM SCRATCH`, and
+another rainbow line marks the end of the run. Both splits are moved to the
+device once and shuffled there, and losses are read back once per epoch, so there
+is no per-batch CPU/GPU sync. Progress bars cover epochs, batches and validation.
+Log lines are colour-coded: green means a new best validation loss, yellow means
+no improvement. `--no-progress` hides the bars. Colour turns off when output is
+not a terminal or `NO_COLOR` is set. Smoke test: `--limit 2000 --epochs 3`. Only
+load checkpoints you trust.
+
+### Errors reported
+
+These are the project's existing definitions (`performance_experiments/autoencoder_baseline.errors`),
+converted to m/s with `helpers.TransformLatent.FloatConverter`:
+
+| Key | Meaning |
+| --- | --- |
+| `global_centroid_l2` | sqrt(mean squared velocity-vector error), the RMS L2 |
+| `mean_centroid_l2` | mean velocity-vector error norm, the mean L2 |
+| `component_rmse` | sqrt(mean squared component error) |
+| `component_mae` | mean absolute component error |
+
+`history.csv` logs all four for the centre point at every epoch.
+`summary.json` gives all four for train and validation, at the centre and over
+all 27 inner points, plus the RMSE over the 81 values in scaled units
+(`rmse_scaled_all_81`). The first run recorded only scaled-unit RMSE; that gap
+is now fixed. Unconverted scaled centre values match the stored physical
+`original_v*` to within 3e-8 m/s.
+
+## 3. Compare with the v1 encoder
+
+```bash
+python encoder_smaller_cube/compare_encoders.py \
+  --data-dir    /Users/kkreth/PycharmProjects/data/encoder_smaller_cube \
+  --source-root /Users/kkreth/PycharmProjects/data/Final_Cubed_OG_Data_wLatent \
+  --v2-model    encoder_smaller_cube/runs/<run>/best_scripted.pt \
+  --output-dir  encoder_smaller_cube/comparisons/<run>
+```
+
+The script scores both encoders on the same 100,000 v2 validation centroids. It
+traces each centroid back to its source row and checks that the source values
+match the stored validation cube exactly. v1 is scored by decoding the stored
+`latent_1..47` (what the v1 transformer consumed). The centre is scored against
+physical `original_v*`, as in the v1 autoencoder baseline. **Bias:** v1's 2M
+training rows were drawn from the same frame files with no file-level hold-out,
+so v1 may have seen these frames. v2 has not.
+
+### Results: first run (`runs/latent10_seed42`)
+
+From scratch with v1 defaults. Best epoch 373 of 423 (early stop), 5.4 min on
+MPS, 37,891 parameters. Errors in m/s, from `comparisons/latent10_seed42/summary.json`:
+
+| Metric | v1 5×5×5 → 47 | v2 3×3×3 → 10 | v2 / v1 |
+| --- | ---: | ---: | ---: |
+| Centre `global_centroid_l2` | 4.360e-04 | 3.346e-03 | 7.7 |
+| Centre `mean_centroid_l2` | 3.453e-04 | 2.874e-03 | 8.3 |
+| Centre `component_rmse` | 2.517e-04 | 1.932e-03 | 7.7 |
+| Centre `component_mae` | 1.720e-04 | 1.400e-03 | 8.1 |
+| 27-point `global_centroid_l2` | 4.683e-04 | 1.117e-02 | 23.8 |
+| 27-point `mean_centroid_l2` | 3.647e-04 | 8.000e-03 | 21.9 |
+| 27-point `component_rmse` | 2.704e-04 | 6.447e-03 | 23.8 |
+| 27-point `component_mae` | 1.812e-04 | 3.959e-03 | 21.8 |
+| RMSE, 81 inner values (scaled) | 5.860e-04 | 1.398e-02 | 23.9 |
+
+v1's centre L2 here (4.36e-4 m/s) agrees with its 4.75e-4 on the evaluation set
+(`performance_experiments/autoencoder_baseline_10000`). For scale, the v1
+transformer's forecast error is ~3–4e-2 m/s, so even this first v2 encoder adds
+about 10× less error than the forecast itself.
+
+### Diagnosis and tuning (2026-12-12)
+
+- **Underfitting, not overfitting.** Train loss ≈ validation loss (~2.0e-4),
+  and the run stalled at an 81-value RMSE of ~1.40e-2 from epoch ~280.
+- **Linear PCA beats it.** PCA fitted on the training cubes reaches validation
+  RMSE (scaled, 81 values) of 1.36e-2 with 3 components, 4.29e-3 with 10, and
+  7.8e-5 with 47. The first run only matched PCA with 3 components, even though
+  all 10 latents were in use (std 0.07–0.17, none saturated). The network is
+  optimisation-limited.
+- **Short warm-start probes** from `runs/latent10_seed42/best.pt`, cosine LR,
+  validation set:
+
+  | Probe | Epochs | RMSE 81 (scaled) | Centre L2 (m/s) |
+  | --- | ---: | ---: | ---: |
+  | starting point | — | 1.398e-02 | 3.346e-03 |
+  | lr 1e-3, dropout 0.2, batch 1024 | 20 | 1.400e-02 | 3.375e-03 |
+  | lr 3e-3, dropout 0, batch 1024 | 20 | 1.384e-02 | 2.943e-03 |
+  | lr 3e-4, dropout 0, batch 1024 | 20 | 1.367e-02 | 2.164e-03 |
+  | lr 1e-3, dropout 0, batch 1024 | 100 | 1.120e-02 | 2.155e-03 |
+  | **lr 1e-3, dropout 0, batch 256** | 100 (6.2 min) | **8.086e-03** | **1.893e-03** |
+
+  Dropout 0.2 blocks progress in this small model, lr 3e-3 is unstable, and more
+  optimiser steps (smaller batches) help most. The loss drops in steps as the
+  model escapes plateaus, so longer runs should keep improving.
+
+### Next run (warm start from `runs/latent10_seed42`)
+
+```bash
+python encoder_smaller_cube/train.py \
+  --data-dir   /Users/kkreth/PycharmProjects/data/encoder_smaller_cube \
+  --output-dir encoder_smaller_cube/runs/latent10_seed42_ft1 \
+  --init-from  encoder_smaller_cube/runs/latent10_seed42/best.pt \
+  --lr 1e-3 --scheduler cosine --warmup-epochs 3 --min-lr 1e-6 \
+  --batch-size 256 --dropout 0 --epochs 300 --patience 0 --device mps
+```
+
+This takes about 19 minutes (about 3.7 s per epoch). Then run step 3 with
+`--v2-model encoder_smaller_cube/runs/latent10_seed42_ft1/best_scripted.pt`
+and `--output-dir encoder_smaller_cube/comparisons/latent10_seed42_ft1`.
 
 ## Not done yet
 
-- Full training run and comparison with v1 reconstruction error (same units).
+- Closing the gap to PCA-10 may need input standardisation or a wider model.
+  Both break warm-start compatibility, so they are left for a later from-scratch run.
 - Re-encoding the transformer windows with this encoder (`transformer_smaller_cube/`).

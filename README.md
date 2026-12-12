@@ -15,9 +15,9 @@ README with detailed command-line options; this file is the clean project map.
 | `og_data_prep/` | Preprocesses original pandas `.pkl.gz` simulation files into corrected, scaled, cubed, and latent-enriched datasets. See `og_data_prep/README.md`. |
 | `encoder/autoencoderGEN3/` | Trains and validates the GEN3 autoencoder that compresses 375 velocity cube features into 47 latent features. See `encoder/autoencoderGEN3/README.md`. |
 | `transformer/` | Builds transformer HDF5 datasets, trains `OrderedTransformerV1`, evaluates decoded predictions, and draws metrics/robustness plots. See `transformer/README.md`. |
-| `encoder_smaller_cube/` | **v2 (in progress):** 3×3×3 cube (81 values) → 10-latent encoder, dataset builder and trainer. See `encoder_smaller_cube/README.md`. |
-| `transformer_smaller_cube/` | **v2 (planned):** v1 transformer trained on small-cube latents. |
-| `transformer_centroid_only/` | **v2 (planned):** transformer on normalised centroid velocities, no encoder. |
+| `encoder_smaller_cube/` | **v2, small size (in progress):** 3×3×3 cube (81 values) → 10-latent encoder: dataset builder, trainer (warm start, LR schedules), v1-vs-v2 comparison. See `encoder_smaller_cube/README.md`. |
+| `transformer_smaller_cube/` | **v2, small size (planned):** v1 transformer trained on small-cube latents. |
+| `transformer_centroid_only/` | **v2, centroid-only size (planned):** transformer on normalised centroid velocities, no encoder. |
 | `pySINDy/` | Prepares raw, encoded, and predicted fields for SINDy physics recovery and runs recovery/evaluation experiments. See `pySINDy/README.md`. |
 | `helpers/` | Shared data loading, latent conversion, validation, and utility code used by the preprocessing and modeling stages. |
 | `configs/` | Shared project metadata. Pipeline path configuration now lives in each stage's JSON config file. |
@@ -135,44 +135,114 @@ and PySINDy/scikit-learn for physics recovery. It intentionally avoids storing a
 full environment freeze so transitive dependencies can resolve cleanly for each
 platform.
 
-## Version 2 (in progress): smaller cubes, then no encoder
+## Version 2 (in progress): three input sizes for learning the wake
 
 **Why.** v1 (5×5×5 cube → 47-latent encoder → `OrderedTransformerV1`) only
 modestly beats persistence. At horizon 79 (one context frame) its global centroid
-L2 is 0.0397 m/s against 0.0452 m/s for persistence, about 12% lower. With 60 context frames it is
-*worse* than persistence: 0.0388 against 0.0043 m/s at horizon 1, and 0.0324
-against 0.0302 m/s at horizon 20. The
-autoencoder's reconstruction error (~0.0005 m/s) is about 80× smaller, so the
-shortfall is in the learned dynamics, not the compression. v2 asks whether a
-smaller, more local input does **better or worse, and faster or slower**, than v1.
+L2 is 0.0397 m/s against 0.0452 m/s for persistence, about 12% lower. With 60
+context frames it is *worse* than persistence: 0.0388 against 0.0043 m/s at
+horizon 1, and 0.0324 against 0.0302 m/s at horizon 20. The autoencoder's
+reconstruction error (~0.0005 m/s) is about 80× smaller, so the shortfall is in
+the learned dynamics, not the compression. v2 asks whether a smaller, more local
+input does **better or worse, and learns faster or slower**, than v1. The results
+are intended for the publication.
 
-| Variant | Directory | Token input | Status |
-| --- | --- | --- | --- |
-| v1 baseline | `encoder/`, `transformer/` | 5×5×5 cube (375) → 47 latents | done |
-| v2a small cube | `encoder_smaller_cube/`, `transformer_smaller_cube/` | 3×3×3 cube (81) → 10 latents (8.1×, matching v1's 7.98×) | dataset built; encoder ready to train |
-| v2b centroid only | `transformer_centroid_only/` | normalised centroid vx, vy, vz (3), no encoder | planned |
+### The three sizes
 
-Every variant keeps the 5 metadata features (x, y, z, relative time, parameter),
-the 80 × 26 token layout, the transformer architecture, the optimiser and the
-training budget. It uses the same evaluation windows (seed 42) and is scored
-against physical centroid velocities in m/s, alongside persistence. For the
-paper, each variant reports:
+The same wake data is shown to the transformer at three neighbourhood sizes
+around each centroid:
 
-- forecast error by horizon (60→20 and 1→79 rollouts) and the gap to persistence;
-- reconstruction ceiling (v1, v2a) or none (v2b);
-- training cost: wall time, steps to reach v1's best validation loss, parameter
-  count, and memory per token;
-- encoder reconstruction error at the centre point, in the same units for v1 and v2a.
+| Size | Neighbourhood | Values per centroid | Representation per token | Encoder | Transformer | Status |
+| --- | --- | ---: | --- | --- | --- | --- |
+| **Large** (v1) | 5×5×5, radius 2 | 375 | 47 latents (7.98×) | `encoder/autoencoderGEN3/` | `transformer/` | done: baseline results below |
+| **Small** (v2a) | 3×3×3, radius 1 | 81 | 10 latents (8.1×) | `encoder_smaller_cube/` | `transformer_smaller_cube/` | encoder trained and being tuned; transformer planned |
+| **Centroid only** (v2b) | 1×1×1, the point itself | 3 | normalised vx, vy, vz (no compression) | none | `transformer_centroid_only/` | planned |
 
-**Progress (2026-12-12).** Built 100,000 training and 100,000 validation 3×3×3
-cubes from the existing 5×5×5 cube files (`Final_Cubed_OG_Data_wLatent`, seed
-42). Each split uses 1,000 frame files, no frame file appears in both, and all
-10 flow speeds are present in each. Both splits come from the same flow speeds,
-so validation measures generalisation to new frames, not to new flow conditions.
-The encoder model, training script and tests are in `encoder_smaller_cube/`.
-There are no v2 results yet.
+Each token also carries the same 5 metadata features: x, y, z, relative time and
+parameter. Token width is therefore 52 (large), 15 (small) or 8 (centroid only).
+x-positions and cube points are both 4 grid units apart. A radius-2 cube shares
+4 of its 5 x-planes with the next token's cube; a radius-1 cube shares 2 of 3.
+Smaller sizes therefore repeat less of what neighbouring tokens already hold.
+
+### What is held fixed
+
+Across all three sizes:
+
+- the 80-frame × 26-x-position token layout (2,080 tokens per window);
+- the same source windows (source case, start frame, y/z line);
+- the transformer architecture (only the input/output width changes), the optimiser and the training budget;
+- the evaluation windows (seed 42), both rollout settings (60→20 and 1→79), and the persistence baseline;
+- scoring against physical centroid velocities in m/s, with the project's
+  existing error definitions: global (RMS) L2, mean L2, component RMSE and
+  component MAE (`performance_experiments/autoencoder_baseline.errors`);
+- compression ratio where an encoder is used (~8×).
+
+### What the paper reports for each size
+
+- forecast error by horizon, and the gap to persistence;
+- reconstruction ceiling: the encoder's centre-point error (large, small) or none (centroid only);
+- training cost: wall time, steps to reach v1's best validation loss, parameter count, and memory per token;
+- encoder reconstruction error for large vs small on the **same** centroids, in m/s.
+
+### Roadmap
+
+1. ✅ Build the small-cube dataset (100k train + 100k validation, frame-file-disjoint).
+2. ✅ Train a first small-cube encoder and compare it with v1 on the same centroids.
+3. ⏳ Tune the small-cube encoder: warm start with the new LR schedule (command in
+   `encoder_smaller_cube/README.md`). Possibly follow with a from-scratch run
+   using input standardisation or a wider model to close the gap to PCA.
+4. ☐ Re-encode the v1 transformer windows with the small encoder; train and evaluate `transformer_smaller_cube`.
+5. ☐ Build centroid-only windows (normalised with training-set statistics); train and evaluate `transformer_centroid_only`.
+6. ☐ Write up the three-way comparison: accuracy against persistence, and training cost.
+
+### Results so far: small-cube encoder (2026-12-12)
+
+The dataset has 100,000 training and 100,000 validation 3×3×3 cubes from
+`Final_Cubed_OG_Data_wLatent` (seed 42). Each split uses 1,000 frame files, no
+frame file appears in both, and all 10 flow speeds are present in each.
+Validation therefore tests new frames, not new flow conditions.
+
+Below, both encoders are scored on the same 100,000 validation centroids, in m/s
+(`encoder_smaller_cube/comparisons/latent10_seed42/summary.json`):
+
+| Centre-point metric | Large 5×5×5 → 47 | Small 3×3×3 → 10 (first run) | Small / large |
+| --- | ---: | ---: | ---: |
+| `global_centroid_l2` (RMS L2) | 4.360e-04 | 3.346e-03 | 7.7 |
+| `mean_centroid_l2` (mean L2) | 3.453e-04 | 2.874e-03 | 8.3 |
+| `component_rmse` | 2.517e-04 | 1.932e-03 | 7.7 |
+| `component_mae` (absolute) | 1.720e-04 | 1.400e-03 | 8.1 |
+
+Over all 27 inner points, the small encoder is about 22–24× worse. v1 may have
+seen these frames in training; v2 has not. Even so, the first small encoder's
+error is about 10× below the v1 transformer's forecast error.
+
+PCA with 10 components beats this first run by 3× (scaled-unit RMSE 4.29e-3
+vs 1.40e-2), so the network is optimisation-limited, not capacity-limited. A
+100-epoch warm-start probe (lr 1e-3, batch 256, no dropout) already reaches a
+centre L2 of 1.89e-3 m/s. Full tables, the probe sweep and the next-run command
+are in `encoder_smaller_cube/README.md`.
 
 ## Version Notes
+
+### 2026-12-12 — Version 2 started: three input sizes
+
+- Planned a three-size study: large 5×5×5 (v1), small 3×3×3, and centroid only.
+  Added `encoder_smaller_cube/`, `transformer_smaller_cube/` (plan) and
+  `transformer_centroid_only/` (plan). See "Version 2" above.
+- Built the small-cube dataset: 100k + 100k rows, frame-file-disjoint, with
+  per-row provenance in `manifest.json` and the `.npz` files.
+- Added the small-cube AttentionSE encoder (81 → 10) and its training script.
+  The script supports warm starts (`--init-from`), cosine or plateau LR
+  schedules with warm-up, and on-device data with one host sync per epoch. It
+  has tqdm progress bars, coloured logs, and rainbow banners that say whether a
+  run is a warm start or from scratch.
+- Error reporting now uses the project's four existing metrics (RMS L2, mean L2,
+  component RMSE, component MAE, in m/s) at the centre and over all 27 inner
+  points. The first run had recorded only scaled-unit RMSE.
+- Added `compare_encoders.py` (large vs small encoder on the same centroids,
+  provenance-checked). First result: the small encoder's centre-point error is
+  7.7× v1's. Diagnosis: optimisation-limited, since PCA-10 beats it 3×. Warm-start
+  probes chose lr 1e-3, batch 256, dropout 0 and cosine LR for the next run.
 
 ### 2026-12-11 — Longer physical-centroid rollout
 

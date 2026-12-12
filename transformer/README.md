@@ -1,5 +1,8 @@
 # FDTransformer Transformer Pipeline
 
+> **Three-size study:** this is the **large (5×5×5, v1)** input size. See "Version 2" in the
+> root `README.md` for all three sizes (large 5×5×5, small 3×3×3, centroid only).
+
 This directory contains the transformer-side pipeline for:
 
 1. preparing latent HDF5 datasets from precomputed `.pkl.gz` cube files,

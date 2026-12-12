@@ -1,0 +1,52 @@
+{
+  "samples": 100000,
+  "source_files": 1000,
+  "seed": 42,
+  "population": "v2 validation rows (frame files disjoint from v2 training; may be in v1 training)",
+  "v1_model": "/Users/kkreth/PycharmProjects/FDTransformer/transformer/Model_GEN3_05_AttentionSE_absolute_best_scripted.pt",
+  "v1_sha256": "e6e2988e9830d76ac766936416e754a2d3a39f3c3cd3e27d285de7cc9af4106f",
+  "v2_model": "/Users/kkreth/PycharmProjects/FDTransformer/encoder_smaller_cube/runs/latent10_seed42/best_scripted.pt",
+  "v2_sha256": "00ede180833b2a73f45cc74112fc74090b54821e3ff19af98afaaf9cfadc58f3",
+  "v1_input": "stored latent_1..47 decoded (what the v1 transformer consumed)",
+  "max_abs_unconverted_centre_minus_original_m_per_s": 2.9752731250942688e-08,
+  "results": {
+    "v1_5x5x5_latent47": {
+      "centre_vs_physical_original_m_per_s": {
+        "global_centroid_l2": 0.00043595854512107216,
+        "mean_centroid_l2": 0.000345319608790141,
+        "component_rmse": 0.00025170078338116863,
+        "component_mae": 0.00017203054007879106
+      },
+      "inner_27_points_m_per_s": {
+        "global_centroid_l2": 0.0004682835274211712,
+        "mean_centroid_l2": 0.00036470525253117734,
+        "component_rmse": 0.00027036362061368075,
+        "component_mae": 0.00018122576242100304
+      },
+      "rmse_scaled_inner_81": 0.0005860347606421253,
+      "rmse_scaled_all_375": 0.0007910513704221198
+    },
+    "v2_3x3x3_latent10": {
+      "centre_vs_physical_original_m_per_s": {
+        "global_centroid_l2": 0.003345997858407359,
+        "mean_centroid_l2": 0.002873768218970685,
+        "component_rmse": 0.0019318127642593999,
+        "component_mae": 0.0013998095807527871
+      },
+      "inner_27_points_m_per_s": {
+        "global_centroid_l2": 0.011167274840492162,
+        "mean_centroid_l2": 0.008000102588599864,
+        "component_rmse": 0.006447429135272685,
+        "component_mae": 0.003958702739887681
+      },
+      "rmse_scaled_inner_81": 0.01397531806043361
+    }
+  },
+  "v2_over_v1_centre_ratio": {
+    "global_centroid_l2": 7.6750367571717755,
+    "mean_centroid_l2": 8.322053384223375,
+    "component_rmse": 7.6750367571717755,
+    "component_mae": 8.136983003783314
+  },
+  "metric_definitions": "performance_experiments/autoencoder_baseline.errors; m/s via FloatConverter"
+}

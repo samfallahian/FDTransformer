@@ -1,0 +1,31 @@
+{
+  "best_epoch": 373,
+  "epochs_run": 423,
+  "wall_time_s": 325.309059332998,
+  "device": "mps",
+  "train_rows": 100000,
+  "val_rows": 100000,
+  "input_dim": 81,
+  "latent_dim": 10,
+  "dropout_rate": 0.2,
+  "compression_ratio": 8.1,
+  "parameters": 37891,
+  "val_loss": 0.00019903778162784873,
+  "val_rmse_scaled": 0.013975317445123273,
+  "val_centre_rmse_scaled": 0.0041873536262266205,
+  "units": "RMSE is in the scaled velocity units stored in the cube files (not m/s).",
+  "args": {
+    "data_dir": "/Users/kkreth/PycharmProjects/data/encoder_smaller_cube",
+    "output_dir": "encoder_smaller_cube/runs/latent10_seed42",
+    "latent_dim": "10",
+    "epochs": "500",
+    "batch_size": "4096",
+    "lr": "0.0001",
+    "dropout": "0.2",
+    "patience": "50",
+    "limit": "None",
+    "seed": "42",
+    "device": "mps",
+    "no_progress": "False"
+  }
+}

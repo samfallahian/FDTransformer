@@ -19,16 +19,24 @@ v1 metadata:
 
 Steps:
 
-1. Build HDF5 windows from the same source cases, start frames and y/z lines as
-   v1. Read the centre-point velocity (`velocity_dx_0_dy_0_dz_0_{x,y,z}`, which
-   equals the scaled `vx, vy, vz`) and z-score it with training-set statistics,
-   saved with the dataset. Also normalise the x, y, z coordinates and the
-   parameter with training-set statistics, so no feature dominates by scale.
+1. Use the same windows as v1 and the small cube. No new data pass is needed:
+   - `transformer_smaller_cube/index_v1_windows.py` has already recovered every
+     v1 window (250,000 training, 2,000 validation);
+   - the latent field (`field_latent10_ft1/<case>/centre.npy`) already stores the
+     scaled centre velocity at every grid point and frame.
+
+   z-score the velocity with training-set statistics, saved with the run.
+   Keep the 5 metadata features in v1's raw units, as the other two sizes do,
+   so the input representation is the only thing that changes.
 2. Train `OrderedTransformerV1` with `input_dim=8` and 3 outputs, with the same
    model size and step budget as v1 and the small-cube run.
 3. Score exactly as in v1: same windows, same horizons, persistence baseline,
    physical m/s velocities. With no autoencoder there is no reconstruction
    ceiling: the only error is forecast error after un-normalising and un-scaling.
+
+Note that v1 and the small cube are trained on error in latent space, not on
+the scored velocity error. This model trains directly on velocity and has no
+encoder floor, so it may not follow the large → small trend in either direction.
 
 This is the ablation that shows whether the encoder helps at all: if the
 centroid-only model matches or beats v1, the cube and encoder cost compute

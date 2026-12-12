@@ -117,8 +117,22 @@ caffeinate -i env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python trans
 If it stops, resume with the same command plus
 `--resume transformer_smaller_cube/runs/small_latent10_e50x4000/last.pt`.
 
+### What to watch
+
+The final-frame line printed after each epoch:
+
+- **Green:** the transformer's teacher-forced L2 is below persistence (~4.3e-3 m/s).
+- **Red:** it is not yet.
+
+The small cube's room to win at one step is about 3.9e-3 m/s for its learned
+dynamics, after the 1.76e-3 encoder floor (errors add roughly in quadrature).
+If the line is still well above persistence after about 10 epochs (~2 h), stop
+and rethink rather than finishing all 50.
+
 ## Not done yet
 
 - Free-running (autoregressive) rollouts on the v1 evaluation windows, scored
-  like `transformer/compare_v1_rollout.py`.
+  like `transformer/compare_v1_rollout.py`. Comparing them with the
+  teacher-forced numbers shows whether rollout or representation limits skill.
+- A teacher-forced one-step baseline for v1 on the same validation windows.
 - A large-size (v1) control trained at the same reduced budget.

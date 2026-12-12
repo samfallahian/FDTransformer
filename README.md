@@ -184,6 +184,52 @@ Across all three sizes:
 - training cost: wall time, steps to reach v1's best validation loss, parameter count, and memory per token;
 - encoder reconstruction error for large vs small on the **same** centroids, in m/s.
 
+### How the sizes are judged
+
+**Persistence first, v1 second.** Persistence (repeat the last observed frame)
+needs no training, so beating it is a test that the compute budget cannot
+confound. Comparisons with v1 itself are confounded until all sizes share a
+training budget (see the budget caveat in step 4). Working view (2026-12-12):
+if the small cube cannot beat the large cube, shrinking further is unlikely to
+help. The centroid-only size will still be run, for completeness and for the
+reason in point 3 below.
+
+Analysis that shapes the experiments:
+
+1. **The encoder floor uses up some of the room for beating persistence, but
+   only at short horizons.** Errors add roughly in quadrature. One-step
+   persistence is 4.3e-3 m/s:
+   - small cube: with a 1.76e-3 floor, the learned dynamics must be within
+     √(4.3² − 1.76²) ≈ **3.9e-3** to win;
+   - v1: with a 0.44e-3 floor, it has ≈ 4.28e-3.
+
+   That is about 9% less room at horizon 1. At horizons 20–79, forecast errors
+   are 3–4e-2 m/s and the floor contributes under 1%. The 4× encoder gap
+   cannot decide the long-horizon result.
+2. **Teacher-forced vs free-running separates representation from rollout.**
+   With 60 true context frames, v1's free-running rollout scored 0.0388 m/s
+   at horizon 1, 9× worse than persistence. For a one-step forecast, that
+   points to errors compounding while the model generates the 26 tokens of a
+   frame from its own guesses, not to poorly learned dynamics. The small-cube
+   trainer logs **teacher-forced** one-step error against persistence every
+   epoch:
+   - beats persistence teacher-forced but not free-running → the rollout
+     scheme is the problem, for every size;
+   - cannot beat it even teacher-forced → the representation or the training
+     budget is the problem.
+
+   The same teacher-forced check should be run on v1 as a baseline (planned).
+3. **Centroid-only is not just "less information".** v1 and the small cube
+   train on error in latent space, which is not the same as the scored
+   centre-velocity error. Centroid-only trains directly on (normalised)
+   velocity and has no encoder floor, so it may not follow the large → small
+   trend.
+
+**Early check during training:** watch the final-frame line each epoch. The
+transformer's L2 must fall below persistence's ~4.3e-3 m/s (the line turns
+green). If it plateaus well above that after about 10 epochs (~2 h), change
+course rather than finishing the full run.
+
 ### Roadmap
 
 1. ✅ Build the small-cube dataset (100k train + 100k validation, frame-file-disjoint).
@@ -194,14 +240,24 @@ Across all three sizes:
 4. ⏳ Small-cube transformer (`transformer_smaller_cube/`). ✅ Latent field built
    (12,000 frames, 11.5 min). ✅ All 250,000 v1 training windows and 2,000
    validation windows recovered and verified. ✅ Trainer ready (v1 model class,
-   unmodified). ⏳ Training run; then autoregressive rollouts.
+   unmodified). ⏳ Training run (50 epochs × 4,000 windows, ~9.5 h on MPS;
+   command in `transformer_smaller_cube/README.md`). Then free-running rollouts
+   scored like `transformer/compare_v1_rollout.py`.
    **Budget caveat:** v1 used effective batch 2,051 over 100 epochs × 250k
    windows on CUDA (~25M window passes). This Mac manages ~6 windows/s, so local
    runs are reduced-budget. A fair paper comparison needs the large size
    re-trained at the same budget, or the small size run on CUDA with v1's
    protocol.
-5. ☐ Build centroid-only windows (normalised with training-set statistics); train and evaluate `transformer_centroid_only`.
-6. ☐ Write up the three-way comparison: accuracy against persistence, and training cost.
+5. ☐ Teacher-forced one-step baseline for v1 (large) on the same validation
+   windows, against persistence. This tells representation and rollout problems
+   apart (point 2 above).
+6. ☐ Large-size (v1) control trained at the same reduced budget as the small
+   cube, for a fair equal-compute comparison.
+7. ☐ Centroid-only (`transformer_centroid_only/`). Reuse the latent field's
+   stored centre velocities and the recovered v1 window index; no new data pass
+   is needed. Train and evaluate it the same way.
+8. ☐ Write up the three-way comparison: accuracy against persistence (teacher-
+   forced and free-running), accuracy against v1 at equal budget, and training cost.
 
 ### Results so far: small-cube encoder (2026-12-12)
 
@@ -261,6 +317,19 @@ to move on to step 4. Full tables, interpretation and commands are in
 `encoder_smaller_cube/README.md`.
 
 ## Version Notes
+
+### 2026-12-12 — Evaluation plan refined
+
+- Adopted persistence as the primary yardstick, with v1 second because of the
+  budget confound.
+- Recorded three points that shape the experiments: the encoder floor matters
+  only at short horizons (about 9% less room at h=1, under 1% at h≥20);
+  teacher-forced vs free-running error separates representation from rollout
+  (v1's h=1 rollout is 9× worse than persistence); centroid-only trains
+  directly on velocity.
+- Roadmap extended with a v1 teacher-forced baseline, an equal-budget v1
+  control, and a centroid-only build that reuses the latent field and window
+  index.
 
 ### 2026-12-12 — Small-cube transformer pipeline
 

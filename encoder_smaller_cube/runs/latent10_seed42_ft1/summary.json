@@ -1,0 +1,95 @@
+{
+  "best_epoch": 297,
+  "epochs_run": 300,
+  "wall_time_s": 1091.1343449589913,
+  "device": "mps",
+  "train_rows": 100000,
+  "val_rows": 100000,
+  "input_dim": 81,
+  "latent_dim": 10,
+  "dropout_rate": 0.0,
+  "compression_ratio": 8.1,
+  "parameters": 37891,
+  "warm_start": {
+    "init_from": "/Users/kkreth/PycharmProjects/FDTransformer/encoder_smaller_cube/runs/latent10_seed42/best.pt",
+    "sha256": "6179c225a65a869c299c5a82ce81b85bcfe91cf2adc831326247f1122d604123",
+    "init_epoch": 373,
+    "validation_metrics_at_start": {
+      "loss": 0.00019903782231267542,
+      "rmse_scaled_all_81": 0.01397531756274581,
+      "centre_m_per_s": {
+        "global_centroid_l2": 0.0033459938412864713,
+        "mean_centroid_l2": 0.0028737632931503184,
+        "component_rmse": 0.0019318104449735744,
+        "component_mae": 0.0013998072074446239
+      },
+      "inner_27_points_m_per_s": {
+        "global_centroid_l2": 0.01116727444280414,
+        "mean_centroid_l2": 0.008000101304234007,
+        "component_rmse": 0.006447428905667401,
+        "component_mae": 0.003958702095894909
+      }
+    }
+  },
+  "metrics": {
+    "train": {
+      "loss": 1.4866688616166357e-05,
+      "rmse_scaled_all_81": 0.0038436444788108835,
+      "centre_m_per_s": {
+        "global_centroid_l2": 0.0017479337123241752,
+        "mean_centroid_l2": 0.001354558611353798,
+        "component_rmse": 0.0010091699993359845,
+        "component_mae": 0.0006699830483144816
+      },
+      "inner_27_points_m_per_s": {
+        "global_centroid_l2": 0.0030713457896563677,
+        "mean_centroid_l2": 0.002263002802373447,
+        "component_rmse": 0.0017732423184325294,
+        "component_mae": 0.0011216111189803176
+      }
+    },
+    "validation": {
+      "loss": 1.5452782463398762e-05,
+      "rmse_scaled_all_81": 0.0039193262975122795,
+      "centre_m_per_s": {
+        "global_centroid_l2": 0.0017609195169498487,
+        "mean_centroid_l2": 0.0013611361188377762,
+        "component_rmse": 0.001016667357132261,
+        "component_mae": 0.0006736776914055522
+      },
+      "inner_27_points_m_per_s": {
+        "global_centroid_l2": 0.003131820954959372,
+        "mean_centroid_l2": 0.002289749591010096,
+        "component_rmse": 0.0018081576713995045,
+        "component_mae": 0.0011351113096032845
+      }
+    }
+  },
+  "metric_definitions": {
+    "global_centroid_l2": "sqrt(mean squared velocity-vector norm) [m/s]",
+    "mean_centroid_l2": "mean velocity-vector norm [m/s]",
+    "component_rmse": "sqrt(mean squared component error) [m/s]",
+    "component_mae": "mean absolute component error [m/s]",
+    "rmse_scaled_all_81": "RMSE over all 81 values in scaled cube units",
+    "source": "performance_experiments/autoencoder_baseline.errors; m/s via helpers.TransformLatent.FloatConverter"
+  },
+  "selection": "best validation loss (MSE + 5e-5 * mean(z^2), scaled units)",
+  "args": {
+    "data_dir": "/Users/kkreth/PycharmProjects/data/encoder_smaller_cube",
+    "output_dir": "encoder_smaller_cube/runs/latent10_seed42_ft1",
+    "init_from": "encoder_smaller_cube/runs/latent10_seed42/best.pt",
+    "latent_dim": "10",
+    "epochs": "300",
+    "batch_size": "256",
+    "lr": "0.001",
+    "scheduler": "cosine",
+    "warmup_epochs": "3",
+    "min_lr": "1e-06",
+    "dropout": "0.0",
+    "patience": "0",
+    "limit": "None",
+    "seed": "42",
+    "device": "mps",
+    "no_progress": "False"
+  }
+}

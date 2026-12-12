@@ -155,7 +155,7 @@ around each centroid:
 | Size | Neighbourhood | Values per centroid | Representation per token | Encoder | Transformer | Status |
 | --- | --- | ---: | --- | --- | --- | --- |
 | **Large** (v1) | 5×5×5, radius 2 | 375 | 47 latents (7.98×) | `encoder/autoencoderGEN3/` | `transformer/` | done: baseline results below |
-| **Small** (v2a) | 3×3×3, radius 1 | 81 | 10 latents (8.1×) | `encoder_smaller_cube/` | `transformer_smaller_cube/` | encoder trained and being tuned; transformer planned |
+| **Small** (v2a) | 3×3×3, radius 1 | 81 | 10 latents (8.1×) | `encoder_smaller_cube/` | `transformer_smaller_cube/` | encoder tuned (centre L2 1.76e-3 m/s); transformer planned |
 | **Centroid only** (v2b) | 1×1×1, the point itself | 3 | normalised vx, vy, vz (no compression) | none | `transformer_centroid_only/` | planned |
 
 Each token also carries the same 5 metadata features: x, y, z, relative time and
@@ -188,9 +188,10 @@ Across all three sizes:
 
 1. ✅ Build the small-cube dataset (100k train + 100k validation, frame-file-disjoint).
 2. ✅ Train a first small-cube encoder and compare it with v1 on the same centroids.
-3. ⏳ Tune the small-cube encoder: warm start with the new LR schedule (command in
-   `encoder_smaller_cube/README.md`). Possibly follow with a from-scratch run
-   using input standardisation or a wider model to close the gap to PCA.
+3. ✅ Tune the small-cube encoder: the warm-started run (`runs/latent10_seed42_ft1`)
+   halves the centre error and beats PCA-10.
+   ⏳ Re-run `compare_encoders.py` on it to confirm the v1 ratio (command in
+   `encoder_smaller_cube/README.md`).
 4. ☐ Re-encode the v1 transformer windows with the small encoder; train and evaluate `transformer_smaller_cube`.
 5. ☐ Build centroid-only windows (normalised with training-set statistics); train and evaluate `transformer_centroid_only`.
 6. ☐ Write up the three-way comparison: accuracy against persistence, and training cost.
@@ -216,11 +217,25 @@ Over all 27 inner points, the small encoder is about 22–24× worse. v1 may hav
 seen these frames in training; v2 has not. Even so, the first small encoder's
 error is about 10× below the v1 transformer's forecast error.
 
-PCA with 10 components beats this first run by 3× (scaled-unit RMSE 4.29e-3
-vs 1.40e-2), so the network is optimisation-limited, not capacity-limited. A
-100-epoch warm-start probe (lr 1e-3, batch 256, no dropout) already reaches a
-centre L2 of 1.89e-3 m/s. Full tables, the probe sweep and the next-run command
-are in `encoder_smaller_cube/README.md`.
+PCA with 10 components beat this first run by 3× (scaled-unit RMSE 4.29e-3 vs
+1.40e-2), so the network was optimisation-limited, not capacity-limited.
+
+**Warm-started run (`runs/latent10_seed42_ft1`).** This run starts from the
+first run's weights and uses lr 1e-3 with a cosine schedule, batch 256, no
+dropout and 300 epochs (18.2 min on MPS, converged). Validation, in m/s:
+
+| | `global_centroid_l2` | `mean_centroid_l2` | `component_rmse` | `component_mae` |
+| --- | ---: | ---: | ---: | ---: |
+| Centre | 1.761e-03 | 1.361e-03 | 1.017e-03 | 6.737e-04 |
+| 27 inner points | 3.132e-03 | 2.290e-03 | 1.808e-03 | 1.135e-03 |
+
+The centre error is 47% lower than the first run, and the 27-point error is 72%
+lower. The scaled RMSE over 81 values (3.92e-3) now beats PCA-10, and train and
+validation errors are nearly equal, so there is no overfitting. Against v1 the
+centre gap narrows from 7.7× to about 4.0×, and the 27-point gap from 23.8× to
+about 6.7×. These ratios are provisional until `compare_encoders.py` is re-run
+on this model. Full tables, the probe sweep and the commands are in
+`encoder_smaller_cube/README.md`.
 
 ## Version Notes
 
@@ -243,6 +258,9 @@ are in `encoder_smaller_cube/README.md`.
   provenance-checked). First result: the small encoder's centre-point error is
   7.7× v1's. Diagnosis: optimisation-limited, since PCA-10 beats it 3×. Warm-start
   probes chose lr 1e-3, batch 256, dropout 0 and cosine LR for the next run.
+- Warm-started run `runs/latent10_seed42_ft1` (300 epochs, 18.2 min): centre
+  global L2 1.761e-3 m/s (−47%), 27-point global L2 3.132e-3 m/s (−72%). Scaled
+  RMSE 3.92e-3 beats PCA-10. Provisional gap to v1: about 4.0× at the centre.
 
 ### 2026-12-11 — Longer physical-centroid rollout
 

@@ -169,7 +169,47 @@ about 10× less error than the forecast itself.
   optimiser steps (smaller batches) help most. The loss drops in steps as the
   model escapes plateaus, so longer runs should keep improving.
 
-### Next run (warm start from `runs/latent10_seed42`)
+### Results: warm-started run (`runs/latent10_seed42_ft1`)
+
+Warm-started from `runs/latent10_seed42/best.pt`: lr 1e-3, cosine schedule to
+1e-6 with 3 warm-up epochs, batch 256, dropout 0, 300 epochs, no early stopping.
+The run took 18.2 min on MPS. The best epoch was 297; validation flattened as
+the LR reached its floor, so the run converged. Metrics are from `train.py`'s
+`summary.json`, in m/s, against unconverted cube values (equal to the physical
+originals to within 3e-8 m/s):
+
+| Validation metric | First run | Warm-started run | Change |
+| --- | ---: | ---: | ---: |
+| Centre `global_centroid_l2` | 3.346e-03 | **1.761e-03** | −47% |
+| Centre `mean_centroid_l2` | 2.874e-03 | **1.361e-03** | −53% |
+| Centre `component_rmse` | 1.932e-03 | **1.017e-03** | −47% |
+| Centre `component_mae` | 1.400e-03 | **6.737e-04** | −52% |
+| 27-point `global_centroid_l2` | 1.117e-02 | **3.132e-03** | −72% |
+| 27-point `mean_centroid_l2` | 8.000e-03 | **2.290e-03** | −71% |
+| 27-point `component_rmse` | 6.447e-03 | **1.808e-03** | −72% |
+| 27-point `component_mae` | 3.959e-03 | **1.135e-03** | −71% |
+| RMSE, 81 values (scaled) | 1.398e-02 | **3.919e-03** | −72% |
+
+- **It now beats linear PCA:** 3.92e-3 against 4.29e-3 for PCA with 10 components (scaled RMSE).
+- **No overfitting:** the training set's centre L2 is 1.748e-3, against 1.761e-3 on validation.
+- **Against v1** (4.36e-4 centre, 4.68e-4 over 27 points, from the first comparison):
+  the gap narrows from 7.7× to about **4.0×** at the centre, and from 23.8× to
+  about **6.7×** over the 27 points. These ratios are provisional until
+  `compare_encoders.py` is re-run on this model (command below).
+
+Compare with v1 on the same centroids:
+
+```bash
+cd /Users/kkreth/PycharmProjects/FDTransformer
+PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python encoder_smaller_cube/compare_encoders.py \
+  --data-dir    /Users/kkreth/PycharmProjects/data/encoder_smaller_cube \
+  --source-root /Users/kkreth/PycharmProjects/data/Final_Cubed_OG_Data_wLatent \
+  --v2-model    encoder_smaller_cube/runs/latent10_seed42_ft1/best_scripted.pt \
+  --output-dir  encoder_smaller_cube/comparisons/latent10_seed42_ft1 \
+  --workers 8 --device cpu
+```
+
+### Command used for the warm-started run
 
 ```bash
 python encoder_smaller_cube/train.py \
@@ -180,12 +220,11 @@ python encoder_smaller_cube/train.py \
   --batch-size 256 --dropout 0 --epochs 300 --patience 0 --device mps
 ```
 
-This takes about 19 minutes (about 3.7 s per epoch). Then run step 3 with
-`--v2-model encoder_smaller_cube/runs/latent10_seed42_ft1/best_scripted.pt`
-and `--output-dir encoder_smaller_cube/comparisons/latent10_seed42_ft1`.
+This took 18.2 min (about 3.6 s per epoch).
 
 ## Not done yet
 
-- Closing the gap to PCA-10 may need input standardisation or a wider model.
-  Both break warm-start compatibility, so they are left for a later from-scratch run.
+- Re-run `compare_encoders.py` on `runs/latent10_seed42_ft1` (command above).
+- Further gains (input standardisation, a wider model) would need a from-scratch
+  run, because both break warm-start compatibility.
 - Re-encoding the transformer windows with this encoder (`transformer_smaller_cube/`).

@@ -16,7 +16,7 @@ README with detailed command-line options; this file is the clean project map.
 | `encoder/autoencoderGEN3/` | Trains and validates the GEN3 autoencoder that compresses 375 velocity cube features into 47 latent features. See `encoder/autoencoderGEN3/README.md`. |
 | `transformer/` | Builds transformer HDF5 datasets, trains `OrderedTransformerV1`, evaluates decoded predictions, and draws metrics/robustness plots. See `transformer/README.md`. |
 | `encoder_smaller_cube/` | **v2, small size (in progress):** 3×3×3 cube (81 values) → 10-latent encoder: dataset builder, trainer (warm start, LR schedules), v1-vs-v2 comparison. See `encoder_smaller_cube/README.md`. |
-| `transformer_smaller_cube/` | **v2, small size (planned):** v1 transformer trained on small-cube latents. |
+| `transformer_smaller_cube/` | **v2, small size (training ready):** latent field builder, v1-window recovery, `OrderedTransformerV1` trainer on small-cube latents. See `transformer_smaller_cube/README.md`. |
 | `transformer_centroid_only/` | **v2, centroid-only size (planned):** transformer on normalised centroid velocities, no encoder. |
 | `pySINDy/` | Prepares raw, encoded, and predicted fields for SINDy physics recovery and runs recovery/evaluation experiments. See `pySINDy/README.md`. |
 | `helpers/` | Shared data loading, latent conversion, validation, and utility code used by the preprocessing and modeling stages. |
@@ -155,7 +155,7 @@ around each centroid:
 | Size | Neighbourhood | Values per centroid | Representation per token | Encoder | Transformer | Status |
 | --- | --- | ---: | --- | --- | --- | --- |
 | **Large** (v1) | 5×5×5, radius 2 | 375 | 47 latents (7.98×) | `encoder/autoencoderGEN3/` | `transformer/` | done: baseline results below |
-| **Small** (v2a) | 3×3×3, radius 1 | 81 | 10 latents (8.1×) | `encoder_smaller_cube/` | `transformer_smaller_cube/` | encoder tuned (centre L2 1.76e-3 m/s); transformer planned |
+| **Small** (v2a) | 3×3×3, radius 1 | 81 | 10 latents (8.1×) | `encoder_smaller_cube/` | `transformer_smaller_cube/` | encoder tuned (centre L2 1.76e-3 m/s); transformer data verified, training ready |
 | **Centroid only** (v2b) | 1×1×1, the point itself | 3 | normalised vx, vy, vz (no compression) | none | `transformer_centroid_only/` | planned |
 
 Each token also carries the same 5 metadata features: x, y, z, relative time and
@@ -191,7 +191,15 @@ Across all three sizes:
 3. ✅ Tune the small-cube encoder: the warm-started run (`runs/latent10_seed42_ft1`)
    halves the centre error and beats PCA-10.
    ✅ Confirmed against v1 on the same centroids: 4.0× at the centre, 6.7× over 27 points.
-4. ☐ Re-encode the v1 transformer windows with the small encoder; train and evaluate `transformer_smaller_cube`.
+4. ⏳ Small-cube transformer (`transformer_smaller_cube/`). ✅ Latent field built
+   (12,000 frames, 11.5 min). ✅ All 250,000 v1 training windows and 2,000
+   validation windows recovered and verified. ✅ Trainer ready (v1 model class,
+   unmodified). ⏳ Training run; then autoregressive rollouts.
+   **Budget caveat:** v1 used effective batch 2,051 over 100 epochs × 250k
+   windows on CUDA (~25M window passes). This Mac manages ~6 windows/s, so local
+   runs are reduced-budget. A fair paper comparison needs the large size
+   re-trained at the same budget, or the small size run on CUDA with v1's
+   protocol.
 5. ☐ Build centroid-only windows (normalised with training-set statistics); train and evaluate `transformer_centroid_only`.
 6. ☐ Write up the three-way comparison: accuracy against persistence, and training cost.
 
@@ -253,6 +261,23 @@ to move on to step 4. Full tables, interpretation and commands are in
 `encoder_smaller_cube/README.md`.
 
 ## Version Notes
+
+### 2026-12-12 — Small-cube transformer pipeline
+
+- `transformer_smaller_cube/build_latent_field.py`: encoded all 12,000 source
+  frames on the transformer grid with the tuned small encoder (7.4 GB field,
+  11.5 min, no missing lines; spot-checked against direct encoding).
+- `transformer_smaller_cube/index_v1_windows.py`: recovered the source case,
+  y/z line and start frame of **every** v1 training window (250,000/250,000)
+  and of 2,000 validation windows, verified on all 80 frames. This gives the v1
+  HDF5 files provenance they previously lacked.
+- `transformer_smaller_cube/train.py`: v1's `OrderedTransformerV1` (unmodified,
+  15-dim tokens). Teacher-forced validation in m/s against persistence and the
+  reconstruction ceiling. Rainbow banners for scratch, warm start and resume;
+  tqdm; resumable `last.pt`.
+- Found v1's real training protocol in its checkpoint: effective batch 2,051,
+  100 epochs × 250k windows, CUDA. MPS throughput (~6 windows/s) makes local
+  runs reduced-budget.
 
 ### 2026-12-12 — Version 2 started: three input sizes
 

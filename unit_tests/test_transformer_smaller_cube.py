@@ -1,0 +1,128 @@
+import json
+
+import h5py
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+
+from encoder_smaller_cube.cube_columns import FULL_CUBE_COLUMNS
+from encoder_smaller_cube.models import SmallCubeAttentionSE
+from transformer_smaller_cube.build_latent_field import main as build_main
+from transformer_smaller_cube.common import (NUM_TIME, NUM_X, NUM_Y, NUM_Z, X_COORDS, Y_COORDS, Z_COORDS,
+                                             LatentField, case_name)
+from transformer_smaller_cube.index_v1_windows import main as index_main
+from transformer_smaller_cube.train import main as train_main
+
+T = 85
+CASES = ("3p6", "7p8")
+
+
+def scripted_encoder(path, latent=10):
+    torch.manual_seed(0)
+    torch.jit.script(SmallCubeAttentionSE(latent_dim=latent).eval()).save(str(path))
+
+
+def synthetic_field(root, encoder):
+    rng = np.random.default_rng(0)
+    for c in CASES:
+        d = root / c
+        d.mkdir(parents=True)
+        np.save(d / "latents.npy", rng.random((T, NUM_Y, NUM_Z, NUM_X, 10), dtype=np.float32))
+        np.save(d / "centre.npy", rng.random((T, NUM_Y, NUM_Z, NUM_X, 3), dtype=np.float32))
+        np.save(d / "v1_latent1.npy", rng.random((T, NUM_Y, NUM_Z, NUM_X), dtype=np.float32))
+        present = np.ones((T, NUM_Y, NUM_Z), bool)
+        present[50, 0, 0] = False
+        np.save(d / "present.npy", present)
+    (root / "manifest.json").write_text(json.dumps({"cases": list(CASES), "latent_dim": 10, "encoder": str(encoder),
+                                                    "encoder_sha256": "test", "frames": {c: T for c in CASES}}))
+
+
+def v1_window(field_dir, case, yi, zi, start):
+    l1 = np.load(field_dir / case / "v1_latent1.npy")
+    w = np.zeros((NUM_TIME, NUM_X, 52), np.float32)
+    w[:, :, 0] = l1[start - 1:start - 1 + NUM_TIME, yi, zi]
+    w[:, :, 47] = X_COORDS
+    w[:, :, 48], w[:, :, 49] = Y_COORDS[yi], Z_COORDS[zi]
+    w[:, :, 50] = np.arange(NUM_TIME)[:, None]
+    w[:, :, 51] = float(case.replace("p", "."))
+    return w
+
+
+def test_case_names_round_trip():
+    assert [case_name(v) for v in (3.6, 7.8, 10.4, 11.4)] == ["3p6", "7p8", "10p4", "11p4"]
+
+
+def test_build_latent_field_from_frames(tmp_path):
+    src, enc, out = tmp_path / "src", tmp_path / "enc.pt", tmp_path / "field"
+    scripted_encoder(enc)
+    grid = pd.MultiIndex.from_product([X_COORDS, Y_COORDS, Z_COORDS], names=["x", "y", "z"]).to_frame(index=False)
+    rng = np.random.default_rng(1)
+    for t in (1, 2):
+        df = grid.copy()
+        cube = pd.DataFrame(rng.random((len(df), 375), dtype=np.float32), columns=FULL_CUBE_COLUMNS)
+        df = pd.concat([df, cube], axis=1)
+        df["latent_1"] = rng.random(len(df), dtype=np.float32)
+        df = df.drop(index=[5])  # one missing x-position on one line in frame 1 only
+        if t == 2:
+            df = pd.concat([df, grid.iloc[[5]].join(cube.iloc[[5]]).assign(latent_1=0.5)])
+        (src / "3p6").mkdir(parents=True, exist_ok=True)
+        df.to_pickle(src / "3p6" / f"{t:04d}.pkl.gz", compression="gzip")
+    build_main(["--source-root", str(src), "--encoder", str(enc), "--output-dir", str(out), "--workers", "1", "--no-progress"])
+    m = json.loads((out / "manifest.json").read_text())
+    assert m["cases"] == ["3p6"] and m["latent_dim"] == 10 and m["missing_lines"] == 1
+    present = np.load(out / "3p6" / "present.npy")
+    assert present.shape == (2, NUM_Y, NUM_Z) and not present[0].all() and present[1].all()
+    # Latents equal the encoder applied to the row's 81 inner values
+    df = pd.read_pickle(src / "3p6" / "0002.pkl.gz", compression="gzip")
+    row = df[(df.x == X_COORDS[3]) & (df.y == Y_COORDS[4]) & (df.z == Z_COORDS[2])]
+    from encoder_smaller_cube.cube_columns import SMALL_CUBE_COLUMNS
+    enc_m = torch.jit.load(str(enc))
+    expected = enc_m.encode(torch.from_numpy(row[list(SMALL_CUBE_COLUMNS)].to_numpy(np.float32))).detach().numpy()[0]
+    np.testing.assert_allclose(np.load(out / "3p6" / "latents.npy")[1, 4, 2, 3], expected, rtol=1e-5, atol=1e-6)
+    with pytest.raises(FileExistsError):
+        build_main(["--source-root", str(src), "--encoder", str(enc), "--output-dir", str(out), "--workers", "1"])
+
+
+def test_index_train_resume(tmp_path):
+    field, enc = tmp_path / "field", tmp_path / "enc.pt"
+    scripted_encoder(enc)
+    synthetic_field(field, enc)
+    specs = [("3p6", 2, 3, 1), ("7p8", 10, 5, 6), ("3p6", 0, 0, 1)]       # last one covers a missing line
+    for name, rows in (("train", specs), ("val", specs[:2])):
+        with h5py.File(tmp_path / f"{name}.h5", "w") as f:
+            data = np.stack([v1_window(field, *s) for s in rows])
+            if name == "train":
+                data = np.concatenate([data, data[:1]])
+                data[-1, 40, :, 0] += 1                                     # corrupt one frame
+            f["data"] = data
+        index_main(["--v1-h5", str(tmp_path / f"{name}.h5"), "--field-dir", str(field),
+                    "--output", str(tmp_path / f"{name}_idx"), "--workers", "1", "--no-progress"])
+    rep = json.loads((tmp_path / "train_idx.json").read_text())
+    assert rep["verified"] == 2 and rep["status"] == {"ok": 2, "missing_rows": 1, "frames_mismatch": 1}
+    idx = np.load(tmp_path / "train_idx.npz")
+    assert [str(idx["cases"][c]) for c in idx["case"]] == ["3p6", "7p8"]
+    assert idx["start"].tolist() == [1, 6] and idx["yi"].tolist() == [2, 10]
+
+    tokens, centre = LatentField(field).window("7p8", 10, 5, 6)
+    assert tokens.shape == (NUM_TIME, NUM_X, 15) and centre.shape == (NUM_TIME, NUM_X, 3)
+    np.testing.assert_array_equal(tokens[..., :10], np.load(field / "7p8" / "latents.npy")[5:85, 10, 5])
+    assert tokens[3, 7, 13] == 3 and tokens[0, 0, 14] == pytest.approx(7.8)
+
+    out = tmp_path / "run"
+    base = ["--field-dir", str(field), "--train-index", str(tmp_path / "train_idx.npz"), "--val-index", str(tmp_path / "val_idx.npz"),
+            "--output-dir", str(out), "--batch-size", "1", "--accum-steps", "2", "--val-windows", "2", "--device", "cpu", "--no-progress"]
+    train_main(base + ["--epochs", "1"])
+    s = json.loads((out / "summary.json").read_text())
+    assert s["epochs_completed"] == 1 and s["steps"] == 1 and s["start"] is None
+    for scope in ("all_frames", "final_frame"):
+        for name in ("transformer", "persistence", "reconstruction"):
+            assert set(s["latest_validation_m_per_s"][scope][name]) == {"global_centroid_l2", "mean_centroid_l2", "component_rmse", "component_mae"}
+    with pytest.raises(FileExistsError):
+        train_main(base + ["--epochs", "1"])
+    train_main(base + ["--epochs", "2", "--resume", str(out / "last.pt")])
+    s = json.loads((out / "summary.json").read_text())
+    assert s["epochs_completed"] == 2 and s["start"]["mode"] == "resume" and len(open(out / "history.csv").readlines()) == 3
+    warm = tmp_path / "warm"
+    train_main([*base[:7], str(warm), *base[8:], "--epochs", "1", "--init-from", str(out / "best.pt")])
+    assert json.loads((warm / "summary.json").read_text())["start"]["mode"] == "warm_start"

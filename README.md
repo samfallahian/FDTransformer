@@ -15,6 +15,9 @@ README with detailed command-line options; this file is the clean project map.
 | `og_data_prep/` | Preprocesses original pandas `.pkl.gz` simulation files into corrected, scaled, cubed, and latent-enriched datasets. See `og_data_prep/README.md`. |
 | `encoder/autoencoderGEN3/` | Trains and validates the GEN3 autoencoder that compresses 375 velocity cube features into 47 latent features. See `encoder/autoencoderGEN3/README.md`. |
 | `transformer/` | Builds transformer HDF5 datasets, trains `OrderedTransformerV1`, evaluates decoded predictions, and draws metrics/robustness plots. See `transformer/README.md`. |
+| `encoder_smaller_cube/` | **v2 (in progress):** 3×3×3 cube (81 values) → 10-latent encoder, dataset builder and trainer. See `encoder_smaller_cube/README.md`. |
+| `transformer_smaller_cube/` | **v2 (planned):** v1 transformer trained on small-cube latents. |
+| `transformer_centroid_only/` | **v2 (planned):** transformer on normalised centroid velocities, no encoder. |
 | `pySINDy/` | Prepares raw, encoded, and predicted fields for SINDy physics recovery and runs recovery/evaluation experiments. See `pySINDy/README.md`. |
 | `helpers/` | Shared data loading, latent conversion, validation, and utility code used by the preprocessing and modeling stages. |
 | `configs/` | Shared project metadata. Pipeline path configuration now lives in each stage's JSON config file. |
@@ -131,6 +134,43 @@ PyTorch, NumPy/Pandas/SciPy, HDF5 support, plotting/reporting utilities, WandB,
 and PySINDy/scikit-learn for physics recovery. It intentionally avoids storing a
 full environment freeze so transitive dependencies can resolve cleanly for each
 platform.
+
+## Version 2 (in progress): smaller cubes, then no encoder
+
+**Why.** v1 (5×5×5 cube → 47-latent encoder → `OrderedTransformerV1`) only
+modestly beats persistence. At horizon 79 (one context frame) its global centroid
+L2 is 0.0397 m/s against 0.0452 m/s for persistence, about 12% lower. With 60 context frames it is
+*worse* than persistence: 0.0388 against 0.0043 m/s at horizon 1, and 0.0324
+against 0.0302 m/s at horizon 20. The
+autoencoder's reconstruction error (~0.0005 m/s) is about 80× smaller, so the
+shortfall is in the learned dynamics, not the compression. v2 asks whether a
+smaller, more local input does **better or worse, and faster or slower**, than v1.
+
+| Variant | Directory | Token input | Status |
+| --- | --- | --- | --- |
+| v1 baseline | `encoder/`, `transformer/` | 5×5×5 cube (375) → 47 latents | done |
+| v2a small cube | `encoder_smaller_cube/`, `transformer_smaller_cube/` | 3×3×3 cube (81) → 10 latents (8.1×, matching v1's 7.98×) | dataset built; encoder ready to train |
+| v2b centroid only | `transformer_centroid_only/` | normalised centroid vx, vy, vz (3), no encoder | planned |
+
+Every variant keeps the 5 metadata features (x, y, z, relative time, parameter),
+the 80 × 26 token layout, the transformer architecture, the optimiser and the
+training budget. It uses the same evaluation windows (seed 42) and is scored
+against physical centroid velocities in m/s, alongside persistence. For the
+paper, each variant reports:
+
+- forecast error by horizon (60→20 and 1→79 rollouts) and the gap to persistence;
+- reconstruction ceiling (v1, v2a) or none (v2b);
+- training cost: wall time, steps to reach v1's best validation loss, parameter
+  count, and memory per token;
+- encoder reconstruction error at the centre point, in the same units for v1 and v2a.
+
+**Progress (2026-12-12).** Built 100,000 training and 100,000 validation 3×3×3
+cubes from the existing 5×5×5 cube files (`Final_Cubed_OG_Data_wLatent`, seed
+42). Each split uses 1,000 frame files, no frame file appears in both, and all
+10 flow speeds are present in each. Both splits come from the same flow speeds,
+so validation measures generalisation to new frames, not to new flow conditions.
+The encoder model, training script and tests are in `encoder_smaller_cube/`.
+There are no v2 results yet.
 
 ## Version Notes
 

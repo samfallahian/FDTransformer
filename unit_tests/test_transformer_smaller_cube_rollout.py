@@ -103,3 +103,15 @@ def test_rollouts_never_read_future_frames():
                                transformer_rollout(m, corrupted, 7, 5, 10, True, norm), rtol=0, atol=0)
     torch.testing.assert_close(linear_rollout(tokens[..., :10], ref["linear_weights"], 7, 5),
                                linear_rollout(corrupted[..., :10], ref["linear_weights"], 7, 5), rtol=0, atol=0)
+
+
+def test_plot_results_on_committed_outputs(tmp_path):
+    from pathlib import Path
+    from transformer_smaller_cube.plot_results import main as plot_main
+    here = Path(__file__).resolve().parents[1] / "transformer_smaller_cube"
+    if not (here / "rollouts").is_dir():
+        pytest.skip("no committed rollouts")
+    plot_main(["--output-dir", str(tmp_path)])
+    for name in ("fig1_rollout_1to79", "fig2_rollout_60to20", "fig3_ratio_to_linear", "fig4_training_curves", "fig5_headline"):
+        assert (tmp_path / f"{name}.png").stat().st_size > 10_000 and (tmp_path / f"{name}.pdf").is_file()
+    assert not (tmp_path / ".tmp_r79").exists()

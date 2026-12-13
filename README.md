@@ -308,6 +308,8 @@ so free-running results will be harder.
    (`transformer_smaller_cube/rollout.py`): the transformer beats linear and both
    persistence baselines at every horizon after the first, ~57% below linear at
    h=20, and is 2.5–9× below v1.
+
+   ![Small-cube free-running forecast error after 60 observed frames](transformer_smaller_cube/figures/fig2_rollout_60to20.png)
    **Budget caveat:** v1 used effective batch 2,051 over 100 epochs × 250k
    windows on CUDA (~25M window passes). This Mac manages ~6 windows/s, so local
    runs are reduced-budget. A fair paper comparison needs the large size
@@ -404,6 +406,10 @@ to move on to step 4. Full tables, interpretation and commands are in
   persistence 4.52e-2, v1 3.97e-2). At h=1 true persistence is still lower
   (4.18e-3 vs 4.33e-3). On all 1,000 windows: ratio to linear 0.963 → 0.445 (h=20)
   → 0.581 (h=79), every 95% interval below 1; true persistence still wins at h=1 (1.6%).
+- `transformer_smaller_cube/plot_results.py`: five figures (PNG + PDF) from the
+  committed results: error vs horizon for both settings with 95% bands, ratio to
+  linear, a headline bar chart at h=1/20, and training curves for runs 1–3.
+  Embedded in `transformer_smaller_cube/README.md`.
 - Free-running, the linear model collapses to latent persistence (its
   teacher-forced gain came from the true x-1 neighbour), and the transformer
   keeps its skill. That answers "is it worth it over linear" in its favour.

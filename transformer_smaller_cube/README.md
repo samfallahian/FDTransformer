@@ -320,6 +320,26 @@ latent persistence.)
 The 1,000-window run confirms the 100-window one with tighter intervals: every
 interval is below 1, and true persistence wins only at h=1 (by 1.6%).
 
+**Figures** (`plot_results.py`; PNG + PDF in `figures/`):
+
+![Forecast error after 60 observed frames](figures/fig2_rollout_60to20.png)
+
+![Forecast error from a single observed frame](figures/fig1_rollout_1to79.png)
+
+![Transformer error relative to the free-running linear model](figures/fig3_ratio_to_linear.png)
+
+![Forecast error 1 and 20 frames ahead](figures/fig5_headline.png)
+
+![Training progress, runs 1-3](figures/fig4_training_curves.png)
+
+Regenerate after any new rollout or run (about 3 s, CPU only, reads committed
+results only; figures are overwritten):
+
+```bash
+cd /Users/kkreth/PycharmProjects/FDTransformer
+.venv-og-validation/bin/python transformer_smaller_cube/plot_results.py
+```
+
 **Reading**
 
 1. **Free-running, the transformer beats every baseline at every horizon after

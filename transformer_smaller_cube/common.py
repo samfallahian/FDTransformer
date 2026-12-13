@@ -38,6 +38,23 @@ def case_name(param_value):
     return text.replace(".", "p")
 
 
+# Input sizes of the three-size study. The field manifest says which one a field holds
+# (``input_size``); older fields predate the key and are told apart by ``latent_source``.
+INPUT_SIZES = {
+    "large": {"banner": "LARGE 5x5x5 CONTROL (stored v1 latents)", "title": "Large 5x5x5 control"},
+    "small": {"banner": "SMALL 3x3x3 (v2 encoder latents)", "title": "Small-cube"},
+    "singleton": {"banner": "SINGLETON 1x1x1 (centre velocity, no encoder)", "title": "Singleton (centre only)"},
+}
+
+
+def input_size(manifest):
+    """'large', 'small' or 'singleton' for a field manifest."""
+    size = manifest.get("input_size") or ("large" if manifest.get("latent_source") == "stored" else "small")
+    if size not in INPUT_SIZES:
+        raise ValueError(f"Unknown input_size {size!r} in field manifest")
+    return size
+
+
 def load_manifest(field_dir):
     path = Path(field_dir) / "manifest.json"
     if not path.is_file():

@@ -82,7 +82,8 @@ from encoder_smaller_cube.console import BOLD, CYAN, GREEN, MAGENTA, RED, YELLOW
 from encoder_smaller_cube.cube_columns import CENTER_INDEX  # noqa: E402
 from encoder_smaller_cube.metrics import METRIC_KEYS, point_metrics  # noqa: E402
 from transformer_model_v1 import OrderedTransformerV1  # noqa: E402
-from transformer_smaller_cube.common import META_DIM, NUM_TIME, NUM_X, SEQ_LEN, LatentField, load_manifest  # noqa: E402
+from transformer_smaller_cube.common import (INPUT_SIZES, META_DIM, NUM_TIME, NUM_X, SEQ_LEN, LatentField, input_size,  # noqa: E402
+                                             load_manifest)
 
 log = get_logger("transformer_smaller_cube.train")
 LINEAR_HISTORY = 3
@@ -351,8 +352,7 @@ def main(argv=None):
     start_epoch, step, best, best_epoch, history, init_info = 0, 0, float("inf"), 0, [], None
     objective = "delta" if a.predict_delta else "absolute"
     head_zeroed, ref, ck = False, None, None
-    size = ("LARGE 5x5x5 CONTROL (stored v1 latents)" if manifest.get("latent_source") == "stored"
-            else "SMALL 3x3x3 (v2 encoder latents)")
+    size = INPUT_SIZES[input_size(manifest)]["banner"]
     log.info(paint(f"Transformer training: {size} | OrderedTransformerV1, token width {cfg.INPUT_DIM}", BOLD, MAGENTA))
     log.info(rainbow(f"INPUT SIZE: {size}"))
     if a.resume is not None:

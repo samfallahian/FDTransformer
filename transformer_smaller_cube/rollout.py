@@ -52,7 +52,7 @@ from encoder_smaller_cube.cube_columns import CENTER_INDEX  # noqa: E402
 from encoder_smaller_cube.metrics import to_ms  # noqa: E402
 from transformer.compare_v1_baselines import metrics, sample_indices  # noqa: E402
 from transformer_model_v1 import OrderedTransformerV1  # noqa: E402
-from transformer_smaller_cube.common import META_DIM, NUM_TIME, NUM_X, LatentField, load_manifest  # noqa: E402
+from transformer_smaller_cube.common import INPUT_SIZES, META_DIM, NUM_TIME, NUM_X, LatentField, input_size, load_manifest  # noqa: E402
 from transformer_smaller_cube.train import LINEAR_HISTORY, ModelConfig, make_norm  # noqa: E402
 
 log = get_logger("transformer_smaller_cube.rollout")
@@ -245,15 +245,15 @@ def main(argv=None):
         raise ValueError("Field latent_dim differs from the checkpoint")
     decoder = torch.jit.load(manifest["encoder"], map_location=device).eval()
     centre_index = int(manifest.get("centre_index", CENTER_INDEX))
-    large = manifest.get("latent_source") == "stored"
-    size_label = "Large 5x5x5 control" if large else "Small-cube"
+    size = input_size(manifest)
+    size_label = INPUT_SIZES[size]["title"]
     field = LatentField(a.field_dir)
 
     log.info(rainbow("=" * 78))
     log.info(rainbow(f"FREE-RUNNING ROLLOUT  {a.context_frames} observed -> {a.horizons} generated frames"))
     log.info(rainbow(f"checkpoint {a.checkpoint} (epoch {ck.get('epoch', '?')})"))
     log.info(rainbow("=" * 78))
-    log.info(rainbow(f"INPUT SIZE: {'LARGE 5x5x5 CONTROL (stored v1 latents)' if large else 'SMALL 3x3x3 (v2 encoder latents)'}"))
+    log.info(rainbow(f"INPUT SIZE: {INPUT_SIZES[size]['banner']}"))
     log.info(paint(f"objective {'DELTA' if delta else 'ABSOLUTE'} | scaling {'NORMALIZED' if normalize else 'RAW'}", BOLD, CYAN)
              + f" | device {device} | batch {a.batch_size} | bootstrap {a.bootstrap}")
 
@@ -348,7 +348,7 @@ def main(argv=None):
     a.output_dir.mkdir(parents=True, exist_ok=True)
     summary = {"checkpoint": str(a.checkpoint.resolve()), "checkpoint_epoch": ck.get("epoch"), "objective": "delta" if delta else "absolute",
                "scaling": "normalized" if normalize else "raw", "field": str(a.field_dir.resolve()),
-               "latent_source": manifest.get("latent_source", "encode"), "centre_index": centre_index,
+               "latent_source": manifest.get("latent_source", "encode"), "input_size": size, "centre_index": centre_index,
                "encoder_sha256": manifest.get("encoder_sha256"), "eval_h5": str(a.eval_h5.resolve()),
                "context_frames": a.context_frames, "horizons": a.horizons, "samples": len(indices), "seed": a.seed,
                "sample_indices": [int(i) for i in np.sort(indices)], "bootstrap": a.bootstrap, "device": str(device),

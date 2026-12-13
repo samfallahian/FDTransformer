@@ -17,7 +17,7 @@ README with detailed command-line options; this file is the clean project map.
 | `transformer/` | Builds transformer HDF5 datasets, trains `OrderedTransformerV1`, evaluates decoded predictions, and draws metrics/robustness plots. See `transformer/README.md`. |
 | `encoder_smaller_cube/` | **v2, small size (in progress):** 3×3×3 cube (81 values) → 10-latent encoder: dataset builder, trainer (warm start, LR schedules), v1-vs-v2 comparison. See `encoder_smaller_cube/README.md`. |
 | `transformer_smaller_cube/` | **v2, small size (training ready):** latent field builder, v1-window recovery, `OrderedTransformerV1` trainer on small-cube latents. See `transformer_smaller_cube/README.md`. |
-| `transformer_centroid_only/` | **v2, centroid-only size (planned):** transformer on normalised centroid velocities, no encoder. |
+| `transformer_singleton/` | **v2, singleton (centre-only) size (training ready):** transformer on the centre velocity (u, v, w) of each grid point, no encoder. Identity decoder + field builder; reuses `transformer_smaller_cube/train.py` and `rollout.py` unchanged. See `transformer_singleton/README.md`. |
 | `pySINDy/` | Prepares raw, encoded, and predicted fields for SINDy physics recovery and runs recovery/evaluation experiments. See `pySINDy/README.md`. |
 | `helpers/` | Shared data loading, latent conversion, validation, and utility code used by the preprocessing and modeling stages. |
 | `configs/` | Shared project metadata. Pipeline path configuration now lives in each stage's JSON config file. |
@@ -171,7 +171,7 @@ around each centroid:
 | --- | --- | ---: | --- | --- | --- | --- |
 | **Large** (v1) | 5×5×5, radius 2 | 375 | 47 latents (7.98×) | `encoder/autoencoderGEN3/` | `transformer/` | done: baseline results below |
 | **Small** (v2a) | 3×3×3, radius 1 | 81 | 10 latents (8.1×) | `encoder_smaller_cube/` | `transformer_smaller_cube/` | encoder tuned (centre L2 1.76e-3 m/s); transformer data verified, training ready |
-| **Centroid only** (v2b) | 1×1×1, the point itself | 3 | normalised vx, vy, vz (no compression) | none | `transformer_centroid_only/` | planned |
+| **Singleton / centroid only** (v2b) | 1×1×1, the point itself | 3 | vx, vy, vz (no compression; standardised by `--normalize`) | none (identity) | `transformer_singleton/` | field and tooling ready, smoke-checked; training next |
 
 Each token also carries the same 5 metadata features: x, y, z, relative time and
 parameter. Token width is therefore 52 (large), 15 (small) or 8 (centroid only).
@@ -342,9 +342,15 @@ so free-running results will be harder.
    Figures: `transformer_smaller_cube/figures/fig6_small_vs_large.png` and
    `fig7_per_window.png`; details in `transformer_smaller_cube/README.md`
    ("Large control: free-running rollouts").
-7. ☐ Centroid-only (`transformer_centroid_only/`). Reuse the latent field's
-   stored centre velocities and the recovered v1 window index; no new data pass
-   is needed. Train and evaluate it the same way.
+7. ⏳ Singleton / centroid-only (`transformer_singleton/`). ✅ Tooling: an identity
+   decoder and `build_field.py`, which hard-links the small-cube field's centre
+   velocities as the "latents" (about 7 s, no new data pass, no extra disk). The
+   small cube's `train.py` and `rollout.py` then run unchanged, with the same
+   windows, settings and metrics as the other two sizes. Smoke checks: truth
+   bit-identical to the small and large fields; latent persistence == true
+   persistence; ceiling 0; 6.9 windows/s; learning after 14 steps. ⏳ Train
+   (~8 h, run 3's settings), then the three rollouts and three-size figures.
+   Commands in `transformer_singleton/README.md`.
 8. ☐ Write up the three-way comparison: accuracy against persistence (teacher-
    forced and free-running), accuracy against v1 at equal budget, and training cost.
 
@@ -406,6 +412,32 @@ to move on to step 4. Full tables, interpretation and commands are in
 `encoder_smaller_cube/README.md`.
 
 ## Version Notes
+
+### 2026-12-13 — Singleton (centre-only) size prepared: `transformer_singleton/`
+
+- New directory `transformer_singleton/`, the third input size: the transformer
+  sees only the centre velocity (u, v, w) of each grid point (token width 8),
+  with no encoder.
+- `identity_decoder.py` / `identity_decoder_scripted.pt`: a pass-through codec
+  (`latent_dim` 3, `decode(x) = x`), so the shared training and rollout code
+  needs no singleton-specific path.
+- `build_field.py`: builds the singleton field by hard-linking the small-cube
+  field's `centre.npy` (as latents and truth), `present.npy` and
+  `v1_latent1.npy`. It checks that the decoder is an exact identity, that decoding
+  reproduces the stored centre exactly, and (with `--verify-field`) that the
+  truth is bit-identical to other fields. The existing v1 window indexes apply as
+  they are.
+- `transformer_smaller_cube/common.py`: `INPUT_SIZES` / `input_size()` name the
+  size from the manifest (`input_size`, falling back to `latent_source` for older
+  fields). `train.py` and `rollout.py` banners, rollout plot titles and
+  `summary.json` (`input_size`) use it. Palette key `centroid` → `singleton`.
+- Checks on real data: build 6.7 s (hard links), truth bit-identical to the large
+  field, decoder check 0. Training smoke (7p8, 14 steps): 4.77M parameters,
+  6.9 windows/s, latent persistence = true persistence = 4.451e-3, ceiling 0,
+  +1.43% at step 14. Rollout smoke runs.
+- Tests: `unit_tests/test_transformer_singleton.py` (6 new). Full suite 81
+  passed, 3 pre-existing failures (`test_transformer_data.py`, need the v1 HDF5
+  environment variables).
 
 ### 2026-12-13 — Large (5×5×5) control: 1→79 at 1,000 windows, figures
 

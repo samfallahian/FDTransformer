@@ -217,3 +217,4 @@ wandb
 
 # Resume-only training state (~57 MB each); best.pt is kept
 transformer_smaller_cube/runs/*/last.pt
+transformer_singleton/runs/*/last.pt

@@ -21,7 +21,7 @@ Colour follows the method in every figure (validated palette, adjacent CVD dE >=
 transformer blue, linear orange, true persistence aqua; v1 and the encoder ceiling are
 neutral references. Input size is ordinal, so it is a one-hue blue ramp (validated with
 --ordinal): small #257de0 (the default transformer blue), large #0e3d7e, and #84b9f3
-reserved for centroid-only. Every line is labelled directly at its end.
+reserved for the singleton (centre-only) size. Every line is labelled directly at its end.
 
 Divergent window: a free-running window whose component RMSE exceeds DIVERGE_RMSE (0.1 m/s)
 at any horizon. That is above the worst error of persistence or linear in any window of
@@ -46,7 +46,7 @@ COLOR = {"transformer": "#257de0", "linear": "#f47230", "true_persistence": "#00
 LABEL = {"transformer": "Small-cube transformer", "linear": "Linear (= latent persistence)",
          "true_persistence": "True persistence", "v1": "v1 transformer (5×5×5)", "ceiling": "Encoder ceiling"}
 STYLE = {"v1": "--", "ceiling": ":"}
-SIZE_COLOR = {"small": "#257de0", "large": "#0e3d7e", "centroid": "#84b9f3"}   # ordinal blue ramp
+SIZE_COLOR = {"singleton": "#84b9f3", "small": "#257de0", "large": "#0e3d7e"}   # ordinal blue ramp
 SIZE_LABEL = {"small": "Small 3×3×3", "large": "Large 5×5×5 control"}
 DIVERGE_RMSE = 0.1                                # m/s, component RMSE; see the module docstring
 SCALE, UNIT = 1e3, "×10⁻³ m/s"                    # errors are plotted in units of 1e-3 m/s

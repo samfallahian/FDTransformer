@@ -1,7 +1,8 @@
 # v2 Transformer on Small-Cube Latents
 
 > **Three-size study:** this is the **small (3×3×3)** input size. See "Version 2" in the
-> root `README.md` for all three sizes (large 5×5×5, small 3×3×3, centroid only).
+> root `README.md` for all three sizes (large 5×5×5, small 3×3×3, singleton 1×1×1 in
+> `transformer_singleton/`).
 
 Status: **run 3 trained (50 epochs); free-running rollouts scored on v1's evaluation windows** (2026-12-13).
 
@@ -336,7 +337,7 @@ fig5 also carries the large (5×5×5) control. fig6 (small vs large, both
 settings, paired ratio) and fig7 (per-window paired scatter, divergent windows
 circled) are shown in "Large control: free-running rollouts" below. Input size
 is drawn as a one-hue blue ramp (small `#257de0`, large `#0e3d7e`, `#84b9f3`
-reserved for centroid-only), validated as an ordinal palette.
+reserved for the singleton size), validated as an ordinal palette.
 
 Regenerate after any new rollout or run (about 6 s, CPU only, reads committed
 results only; figures are overwritten):

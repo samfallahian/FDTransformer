@@ -301,11 +301,13 @@ so free-running results will be harder.
    objective and latent-persistence baseline added. ✅ Run 2, delta objective,
    warm-started from run 1: stopped after 6 epochs, no learning (input scaling).
    ✅ `--normalize` and a logged linear baseline added; smoke check beats both
-   persistence baselines after 75 steps. ⏳ Run 3, delta + normalized, from
-   scratch (`runs/small_latent10_delta_norm_e50x4000`, 50 epochs × 4,000 windows,
-   ~9.5 h on MPS; command in `transformer_smaller_cube/README.md`).
-   Then free-running rollouts scored like `transformer/compare_v1_rollout.py`,
-   against both persistence baselines.
+   persistence baselines after 75 steps. ✅ Run 3, delta + normalized, from
+   scratch (`runs/small_latent10_delta_norm_e50x4000`, 50 epochs, 8.3 h):
+   teacher-forced 2.073e-3 m/s, 53% below latent persistence and level with
+   linear. ✅ Free-running rollouts on v1's exact evaluation windows
+   (`transformer_smaller_cube/rollout.py`): the transformer beats linear and both
+   persistence baselines at every horizon after the first, ~57% below linear at
+   h=20, and is 2.5–9× below v1.
    **Budget caveat:** v1 used effective batch 2,051 over 100 epochs × 250k
    windows on CUDA (~25M window passes). This Mac manages ~6 windows/s, so local
    runs are reduced-budget. A fair paper comparison needs the large size
@@ -382,6 +384,31 @@ to move on to step 4. Full tables, interpretation and commands are in
 `encoder_smaller_cube/README.md`.
 
 ## Version Notes
+
+### 2026-12-13 — Small cube: run 3 complete, free-running rollouts
+
+- Run 3 (`--predict-delta --normalize`, from scratch, 50 epochs × 4,000
+  windows, 8 h 18 min): teacher-forced final-frame L2 2.073e-3 m/s, +52.8% vs
+  latent persistence. It levels off at the linear baseline (ratio 0.989,
+  within noise) from epoch 35.
+- `transformer_smaller_cube/rollout.py`: free-running evaluation on v1's
+  evaluation windows (same `sample_indices`, verified identical), scored
+  against the physical originals with v1's rollout metrics. Methods: transformer,
+  free-running linear, latent and true persistence, ceiling; v1's curve
+  alongside. Paired bootstrap 95% intervals; key/value-cached generation (4.2 min
+  for 60→20 × 1,000 windows); leak test (future frames ×100 noise → identical output).
+- 60→20, 1,000 windows, centroid L2: h=1 4.11e-3 (linear 4.39e-3, true persistence
+  4.24e-3, v1 3.88e-2); h=20 1.30e-2 (linear 3.05e-2, true persistence 3.02e-2,
+  v1 3.24e-2); ratio to linear 0.937 → 0.426, all intervals below 1.
+- 1→79, v1's 100 windows: below every baseline from h=2 to h=79 (h=79 2.50e-2 vs
+  persistence 4.52e-2, v1 3.97e-2). At h=1 true persistence is still lower
+  (4.18e-3 vs 4.33e-3). On all 1,000 windows: ratio to linear 0.963 → 0.445 (h=20)
+  → 0.581 (h=79), every 95% interval below 1; true persistence still wins at h=1 (1.6%).
+- Free-running, the linear model collapses to latent persistence (its
+  teacher-forced gain came from the true x-1 neighbour), and the transformer
+  keeps its skill. That answers "is it worth it over linear" in its favour.
+  The large-vs-small comparison with v1 is still confounded by v1's raw scaling
+  and absolute objective; roadmap 6 retrains v1 with the same settings.
 
 ### 2026-12-12 — Normalized scaling and a linear baseline
 

@@ -1,0 +1,194 @@
+{
+  "epochs_completed": 50,
+  "best_epoch": 50,
+  "best_val_loss": 3.159838815960189e-06,
+  "steps": 6250,
+  "device": "mps",
+  "parameters": 4772874,
+  "model_config": {
+    "LATENT_DIM": 10,
+    "INPUT_DIM": 15,
+    "EMBED_SIZE": 256,
+    "N_HEADS": 8,
+    "N_LAYERS": 6,
+    "DROPOUT": 0.1,
+    "BIAS": true,
+    "NUM_TIME": 80,
+    "NUM_X": 26
+  },
+  "objective": "delta",
+  "scaling": "normalized",
+  "reference": {
+    "windows": 1000,
+    "linear_history": 3,
+    "token_mean": [
+      0.0004409991961438209,
+      0.0016477199969813228,
+      -0.0016077826730906963,
+      -0.004746277816593647,
+      0.006271463818848133,
+      0.0009668894344940782,
+      0.0007280356949195266,
+      0.0019274268997833133,
+      0.004692111164331436,
+      0.0007526418194174767,
+      -0.26923078298568726,
+      -0.6570000052452087,
+      0.1589999943971634,
+      39.5,
+      7.125999927520752
+    ],
+    "token_std": [
+      0.03378263860940933,
+      0.034466296434402466,
+      0.042196109890937805,
+      0.05523539334535599,
+      0.05027115345001221,
+      0.06170681118965149,
+      0.03449433669447899,
+      0.047753944993019104,
+      0.03612837567925453,
+      0.031056588515639305,
+      29.260839462280273,
+      42.52629089355469,
+      13.472108840942383,
+      23.092206954956055,
+      2.335303783416748
+    ],
+    "temporal_change_std": [
+      0.007132539059966803,
+      0.00654654810205102,
+      0.006284283008426428,
+      0.005800965707749128,
+      0.0054702782072126865,
+      0.005365436896681786,
+      0.007176256272941828,
+      0.006810673512518406,
+      0.0057726334780454636,
+      0.006603617686778307
+    ],
+    "spatial_change_std": [
+      0.011914588510990143,
+      0.009860888123512268,
+      0.01340556237846613,
+      0.009886671788990498,
+      0.014333135448396206,
+      0.011134125292301178,
+      0.011480568908154964,
+      0.010502596385776997,
+      0.010537995025515556,
+      0.00957315694540739
+    ]
+  },
+  "train_pool": 250000,
+  "windows_per_epoch": 4000,
+  "val_windows": 400,
+  "effective_batch": 32,
+  "v1_protocol": {
+    "effective_batch": 2051,
+    "physical_batch": 7,
+    "accum_steps": 293,
+    "epochs": 100,
+    "windows": 250000,
+    "lr": 0.0001,
+    "device": "cuda",
+    "best_val_latent_mse_v1_space": 8.517e-05
+  },
+  "start": null,
+  "field": {
+    "dir": "/Users/kkreth/PycharmProjects/data/transformer_smaller_cube/field_latent10_ft1",
+    "encoder_sha256": "095253d8cdb049f2a4892308aea5aa25faf9bd3ef17e45ec5a1811fbc30de358"
+  },
+  "latest_validation_m_per_s": {
+    "all_frames": {
+      "transformer": {
+        "global_centroid_l2": 0.0020907982699975096,
+        "mean_centroid_l2": 0.0015767896748229465,
+        "component_rmse": 0.0012071229440042666,
+        "component_mae": 0.0007835385839062824
+      },
+      "persistence": {
+        "global_centroid_l2": 0.0041782451458670985,
+        "mean_centroid_l2": 0.0034931364096157645,
+        "component_rmse": 0.002412310959706618,
+        "component_mae": 0.001700981026838385
+      },
+      "latent_persistence": {
+        "global_centroid_l2": 0.004400143667327674,
+        "mean_centroid_l2": 0.0036801923578704578,
+        "component_rmse": 0.0025404241308046604,
+        "component_mae": 0.0017995853902704518
+      },
+      "linear": {
+        "global_centroid_l2": 0.0021100541133122455,
+        "mean_centroid_l2": 0.0015848371691131722,
+        "component_rmse": 0.0012182403103255014,
+        "component_mae": 0.0007869292522471117
+      },
+      "reconstruction": {
+        "global_centroid_l2": 0.001827630547158636,
+        "mean_centroid_l2": 0.0014104553357122517,
+        "component_rmse": 0.001055182988381221,
+        "component_mae": 0.000700619672313171
+      }
+    },
+    "final_frame": {
+      "transformer": {
+        "global_centroid_l2": 0.0020734797871870304,
+        "mean_centroid_l2": 0.001562212314632495,
+        "component_rmse": 0.00119712411329168,
+        "component_mae": 0.0007764943683058024
+      },
+      "persistence": {
+        "global_centroid_l2": 0.004224203715116512,
+        "mean_centroid_l2": 0.0035170673557904197,
+        "component_rmse": 0.0024388451520343355,
+        "component_mae": 0.0017145470364975932
+      },
+      "latent_persistence": {
+        "global_centroid_l2": 0.004388983498804471,
+        "mean_centroid_l2": 0.003676711839251565,
+        "component_rmse": 0.0025339808045035865,
+        "component_mae": 0.0018055220043188336
+      },
+      "linear": {
+        "global_centroid_l2": 0.0020962023328845287,
+        "mean_centroid_l2": 0.0015695826529017922,
+        "component_rmse": 0.001210242981166804,
+        "component_mae": 0.0007804873761580389
+      },
+      "reconstruction": {
+        "global_centroid_l2": 0.001794823027351391,
+        "mean_centroid_l2": 0.0013956556019175316,
+        "component_rmse": 0.0010362415579890647,
+        "component_mae": 0.0006930270363996428
+      }
+    }
+  },
+  "metric_definitions": "encoder_smaller_cube/metrics.py (performance_experiments/autoencoder_baseline.errors); teacher-forced next-token; persistence = true velocity, same x, previous frame; latent_persistence = decoded latent, same x, previous frame (same codec error as the transformer; headline criterion); linear = least-squares latent change from the last 3 same-x changes + the x-1 neighbour's current-frame change (teacher-forced, like the transformer); reconstruction = decoded true latent (encoder ceiling)",
+  "args": {
+    "field_dir": "/Users/kkreth/PycharmProjects/data/transformer_smaller_cube/field_latent10_ft1",
+    "train_index": "/Users/kkreth/PycharmProjects/data/transformer_smaller_cube/train_windows_all.npz",
+    "val_index": "/Users/kkreth/PycharmProjects/data/transformer_smaller_cube/val_windows_2000.npz",
+    "output_dir": "transformer_smaller_cube/runs/small_latent10_delta_norm_e50x4000",
+    "decoder": "None",
+    "init_from": "None",
+    "resume": "None",
+    "predict_delta": "True",
+    "normalize": "True",
+    "reference_windows": "1000",
+    "epochs": "50",
+    "windows_per_epoch": "4000",
+    "val_windows": "400",
+    "batch_size": "8",
+    "accum_steps": "4",
+    "lr": "0.0001",
+    "scheduler": "none",
+    "warmup_steps": "0",
+    "min_lr": "1e-06",
+    "num_workers": "0",
+    "seed": "42",
+    "device": "mps",
+    "no_progress": "False"
+  }
+}

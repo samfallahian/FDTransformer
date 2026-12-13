@@ -3,7 +3,7 @@
 > **Three-size study:** this is the **small (3×3×3)** input size. See "Version 2" in the
 > root `README.md` for all three sizes (large 5×5×5, small 3×3×3, centroid only).
 
-Status: **data built and verified; training ready** (2026-12-12).
+Status: **run 3 trained (50 epochs); free-running rollouts scored on v1's evaluation windows** (2026-12-13).
 
 ## Design: what changes from v1 and what doesn't
 
@@ -231,34 +231,147 @@ dynamics, after the 1.76e-3 encoder floor (errors add roughly in quadrature).
 With `--predict-delta`, the run starts exactly at latent persistence, so the
 first epochs show directly whether the model learns any dynamics at all.
 
-### Run 3 progress (in progress, 2026-12-12)
+### Run 3 result (complete, 2026-12-13)
 
-Teacher-forced, final frame, 400 validation windows, m/s:
+`runs/small_latent10_delta_norm_e50x4000`: 50 epochs × 4,000 windows = 6,250
+steps, 8 h 18 min on MPS; best epoch 50 (still improving slowly). Teacher-forced,
+final frame, 400 validation windows, m/s:
 
-| epoch (step) | val latent MSE | transformer L2 | vs latent persistence |
-|---|---|---|---|
-| 1 (125) | 3.264e-5 | 4.052e-3 | +7.67% (beats true persistence) |
-| 2 (250) | 1.576e-5 | 3.307e-3 | +24.66% |
-| 3 (375) | 1.231e-5 | 3.047e-3 | +30.59% |
-| 4 (500) | 1.011e-5 | 2.888e-3 | +34.19% |
-| 5 (625) | 8.871e-6 | 2.788e-3 | +36.47% |
-| 6 (750) | 8.106e-6 | 2.720e-3 | +38.02% |
-| 7 (875) | 7.551e-6 | 2.645e-3 | +39.75% |
-| 8 (1000) | 7.022e-6 | 2.580e-3 | +41.22% |
+| epoch (step) | val latent MSE | transformer L2 | vs latent persistence | ratio to linear |
+|---|---|---|---|---|
+| 1 (125) | 3.264e-5 | 4.052e-3 | +7.67% | 1.933 |
+| 8 (1000) | 7.022e-6 | 2.580e-3 | +41.22% | 1.231 |
+| 15 (1875) | 4.733e-6 | 2.231e-3 | +49.16% | 1.065 |
+| 25 (3125) | 3.924e-6 | 2.117e-3 | +51.76% | 1.010 |
+| 35 (4375) | 3.510e-6 | 2.087e-3 | +52.45% | 0.996 |
+| 50 (6250) | 3.160e-6 | **2.073e-3** | **+52.76%** | **0.989** |
 
-After 8 epochs (1 h 21 min), the transformer is 41% better than latent
-persistence and 39% better than true persistence. It is still 23% above the
-linear baseline (2.096e-3). It has closed 70% of the gap between latent
-persistence and the encoder ceiling (1.795e-3); the linear model closes 88%. The
-last three epochs each improved by about 0.07e-3 with no clear tapering yet, and
-the val latent MSE falls ~7% per epoch. A realistic estimate for crossing the
-linear baseline is epoch 15–30, inside the 50-epoch run. Train loss sits above
-val loss because of training dropout and within-epoch averaging, not
-overfitting; only ~32k of the 250k training windows have been seen. With 400
-windows a ±1% difference is noise: treat a narrow crossing as a tie until it is
-re-scored on all 2,000 validation windows.
+Persistence: latent 4.389e-3, true 4.224e-3; linear 2.096e-3; ceiling 1.795e-3.
+Teacher-forced, the transformer levels off **level with the linear baseline**
+(about 1% better from epoch 35, within the ±1% noise of 400 windows). It has closed 89% of
+the gap between latent persistence and the encoder ceiling. One step with true
+context is the setting where linear is strongest (see below), so this tie was
+expected. The free-running rollouts settle the question.
+
+## Free-running rollouts: `rollout.py`
+
+Same protocol and the **same windows** as v1's `transformer/compare_v1_rollout.py`
+(`evaluation_all_frames_1000.h5`, v1's `sample_indices`, seed 42; the summary
+checks the indices against v1's). Each frame is generated token by token from
+the model's own predictions, and every horizon is scored against the physical
+original centroid velocities with v1's rollout metrics. The evaluation windows
+were mapped into the latent field first (`index_v1_windows.py` →
+`eval_windows_1000.npz`, 1,000/1,000 verified).
+
+- **Methods:** the transformer (free-running); the linear baseline, free-running,
+  where the x-1 neighbour in the frame being generated is now its own guess;
+  latent persistence (decoded last observed latent, the small-cube analogue of v1's
+  `fixed_persistence`); true persistence (last observed physical velocity); the
+  ceiling (decoded true latent). v1's own rollout curve is read from
+  `performance_experiments/` for the same setting.
+- **Confidence intervals:** a paired bootstrap over windows (2,000 resamples) gives
+  a 95% interval on the transformer's error ratio to each baseline at every horizon.
+- **Speed:** a key/value cache reuses the model's own weights; a unit test checks
+  it against the full forward pass. 60→20 on 1,000 windows takes 4.2 min on MPS;
+  1→79 on 100 windows takes 1 min.
+- **Leak test:** replacing every frame after the context with ×100 noise leaves
+  both rollouts bit-identical.
+
+Centroid L2 (m/s) vs physical originals, run 3 epoch-50 checkpoint
+(`rollouts/delta_norm_e50_ctx60_h20_n1000`, 1,000 windows):
+
+| 60 → 20 | transformer | linear | latent pers. | true pers. | ceiling | v1 (5×5×5) | ratio to linear [95% CI] |
+|---|---|---|---|---|---|---|---|
+| h=1 | **4.113e-3** | 4.390e-3 | 4.479e-3 | 4.239e-3 | 1.844e-3 | 3.884e-2 | 0.937 [0.929, 0.945] |
+| h=2 | **5.720e-3** | 6.678e-3 | 6.775e-3 | 6.743e-3 | 1.848e-3 | 3.693e-2 | 0.857 [0.847, 0.867] |
+| h=5 | **7.908e-3** | 1.146e-2 | 1.146e-2 | 1.167e-2 | 1.839e-3 | 3.376e-2 | 0.690 [0.677, 0.704] |
+| h=10 | **9.604e-3** | 1.822e-2 | 1.793e-2 | 1.828e-2 | 1.847e-3 | 3.186e-2 | 0.527 [0.512, 0.544] |
+| h=20 | **1.299e-2** | 3.049e-2 | 2.973e-2 | 3.016e-2 | 1.824e-3 | 3.243e-2 | 0.426 [0.413, 0.440] |
+
+`rollouts/delta_norm_e50_ctx1_h79_n100` (v1's 100 windows, 1 observed frame):
+
+| 1 → 79 | transformer | linear | latent pers. | true pers. | v1 (5×5×5) | ratio to linear [95% CI] |
+|---|---|---|---|---|---|---|
+| h=1 | 4.328e-3 | 4.412e-3 | 4.412e-3 | **4.184e-3** | 3.150e-2 | 0.981 [0.949, 1.014] |
+| h=5 | **8.528e-3** | 1.132e-2 | 1.132e-2 | 1.166e-2 | 4.562e-2 | 0.754 [0.693, 0.820] |
+| h=10 | **1.007e-2** | 1.743e-2 | 1.743e-2 | 1.789e-2 | 4.460e-2 | 0.578 [0.513, 0.668] |
+| h=20 | **1.267e-2** | 2.766e-2 | 2.766e-2 | 2.823e-2 | 4.420e-2 | 0.458 [0.414, 0.512] |
+| h=40 | **1.813e-2** | 4.042e-2 | 4.040e-2 | 4.081e-2 | 4.368e-2 | 0.449 [0.417, 0.484] |
+| h=60 | **2.126e-2** | 4.435e-2 | 4.433e-2 | 4.455e-2 | 5.902e-2 | 0.479 [0.447, 0.515] |
+| h=79 | **2.495e-2** | 4.508e-2 | 4.506e-2 | 4.521e-2 | 3.965e-2 | 0.554 [0.506, 0.603] |
+
+(With one observed frame the linear model has no history, so it reduces to
+latent persistence.)
+
+`rollouts/delta_norm_e50_ctx1_h79_n1000` (all 1,000 windows, 1 observed frame,
+9.2 min; v1 was only run on 100 of these, so it is not repeated here):
+
+| 1 → 79 | transformer | linear = latent pers. | true pers. | ceiling | ratio to linear [95% CI] |
+|---|---|---|---|---|---|
+| h=1 | 4.297e-3 | 4.461e-3 | **4.228e-3** | 1.873e-3 | 0.963 [0.953, 0.974] |
+| h=2 | **6.140e-3** | 6.771e-3 | 6.765e-3 | 1.876e-3 | 0.907 [0.893, 0.921] |
+| h=5 | **8.485e-3** | 1.159e-2 | 1.180e-2 | 1.871e-3 | 0.732 [0.714, 0.751] |
+| h=10 | **1.005e-2** | 1.823e-2 | 1.859e-2 | 1.876e-3 | 0.551 [0.536, 0.567] |
+| h=20 | **1.336e-2** | 3.003e-2 | 3.049e-2 | 1.865e-3 | 0.445 [0.433, 0.457] |
+| h=40 | **1.947e-2** | 4.338e-2 | 4.364e-2 | 1.854e-3 | 0.449 [0.436, 0.462] |
+| h=60 | **2.467e-2** | 4.816e-2 | 4.825e-2 | 1.844e-3 | 0.512 [0.495, 0.530] |
+| h=79 | **2.849e-2** | 4.904e-2 | 4.911e-2 | 1.824e-3 | 0.581 [0.564, 0.599] |
+
+The 1,000-window run confirms the 100-window one with tighter intervals: every
+interval is below 1, and true persistence wins only at h=1 (by 1.6%).
+
+**Reading**
+
+1. **Free-running, the transformer beats every baseline at every horizon after
+   the first**, and the margin grows with horizon. At 60→20 it is 6% below linear
+   at h=1 and 57% below at h=20, with tight intervals (1,000 windows). The only
+   exception is h=1 with a single observed frame, where true persistence is lower
+   (4.23e-3 vs 4.30e-3 on 1,000 windows, 1.6%; less than the encoder's error).
+2. **The linear model's teacher-forced strength disappears free-running.** Once the
+   x-1 neighbour is its own guess, it tracks latent persistence almost exactly. Its
+   teacher-forced 52% gain came from the true neighbour, as predicted. The
+   transformer keeps real skill: about 4% better than linear at h=1 in each setting
+   (60-frame and 1-frame context), and growing.
+3. **Against v1 (same windows, same metrics):** the small cube is 9.4× lower at h=1
+   (4.11e-3 vs 3.88e-2) and 2.5× lower at h=20 for 60→20. For 1→79 it is
+   1.6–7× lower across horizons. v1 is worse than persistence until about h=40.
+   v1's large error comes from its raw-scaled absolute objective, not its
+   larger cube. A fair large-vs-small claim needs v1 retrained with
+   `--predict-delta --normalize` at the same budget (roadmap 6).
+4. **Error growth:** the transformer's error grows slowly and roughly linearly
+   (4e-3 → 2.5e-2 over 79 frames), while persistence saturates near 4.5e-2 by
+   h≈50. The transformer is still 45% below it at h=79.
+5. **The worth-it question:** on the evidence so far, yes. In free-running
+   forecasting, the setting that matters, the transformer roughly halves the
+   error of both the linear model and persistence from h≈10 on. The MLP and DMD
+   baselines remain useful to show that a nonlinear model is needed, but this is
+   no longer a near-tie.
+
+Commands (run 3 checkpoint; outputs refuse to overwrite):
+
+```bash
+cd /Users/kkreth/PycharmProjects/FDTransformer
+D=/Users/kkreth/PycharmProjects/data/transformer_smaller_cube
+# once: map v1's evaluation windows into the latent field
+.venv-og-validation/bin/python transformer_smaller_cube/index_v1_windows.py \
+  --v1-h5 /Users/kkreth/PycharmProjects/data/evaluation_all_frames_1000.h5 \
+  --field-dir $D/field_latent10_ft1 --output $D/eval_windows_1000
+# 60 observed -> 20 generated, all 1,000 windows (v1's main setting)
+.venv-og-validation/bin/python transformer_smaller_cube/rollout.py \
+  --checkpoint transformer_smaller_cube/runs/small_latent10_delta_norm_e50x4000/best.pt \
+  --field-dir $D/field_latent10_ft1 --eval-index $D/eval_windows_1000.npz \
+  --eval-h5 /Users/kkreth/PycharmProjects/data/evaluation_all_frames_1000.h5 \
+  --output-dir transformer_smaller_cube/rollouts/delta_norm_e50_ctx60_h20_n1000 \
+  --context-frames 60 --horizons 20 --samples 1000 --batch-size 50 --device mps
+# 1 observed -> 79 generated: --context-frames 1 --horizons 79 --samples 100 (v1's windows) or 1000
+```
 
 ## Is the transformer worth it over a linear model?
+
+> **Update 2026-12-13: answered, yes.** Free-running, the linear model falls to
+> persistence and the transformer roughly halves its error from h≈10 on (see
+> "Free-running rollouts" above). The discussion below, written before the
+> rollouts, is kept as the reasoning behind the test.
 
 Not yet shown. One-step teacher-forced numbers cannot show it, because that is
 exactly where a linear model is strongest.
@@ -316,10 +429,6 @@ with a different and arguably more useful message.
 
 ## Not done yet
 
-- Free-running (autoregressive) rollouts on the v1 evaluation windows, scored
-  like `transformer/compare_v1_rollout.py`, against both persistence baselines
-  and a free-running linear baseline. Comparing them with the
-  teacher-forced numbers shows whether rollout or representation limits skill.
 - A teacher-forced one-step baseline for v1 on the same validation windows.
 - A large-size (v1) control trained at the same reduced budget.
 - Re-score the best checkpoint on all 2,000 validation windows with a

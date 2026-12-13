@@ -86,6 +86,51 @@ def test_build_latent_field_from_frames(tmp_path):
         build_main(["--source-root", str(src), "--encoder", str(enc), "--output-dir", str(out), "--workers", "1"])
 
 
+class FakeV1Decoder(torch.nn.Module):
+    latent_dim: int
+
+    def __init__(self):
+        super().__init__()
+        self.latent_dim = 47
+        self.lin = torch.nn.Linear(47, 375)
+
+    @torch.jit.export
+    def decode(self, z):
+        return self.lin(z)
+
+    def forward(self, z):
+        return self.decode(z)
+
+
+def test_build_latent_field_from_stored_v1_latents(tmp_path):
+    src, dec, out = tmp_path / "src", tmp_path / "v1.pt", tmp_path / "field"
+    torch.manual_seed(0)
+    torch.jit.script(FakeV1Decoder().eval()).save(str(dec))
+    grid = pd.MultiIndex.from_product([X_COORDS, Y_COORDS, Z_COORDS], names=["x", "y", "z"]).to_frame(index=False)
+    rng = np.random.default_rng(2)
+    for t in (1, 2):
+        df = pd.concat([grid, pd.DataFrame(rng.random((len(grid), 375), dtype=np.float32), columns=FULL_CUBE_COLUMNS)], axis=1)
+        lat = pd.DataFrame(rng.random((len(grid), 47), dtype=np.float32), columns=[f"latent_{i}" for i in range(1, 48)])
+        df = pd.concat([df, lat], axis=1)
+        (src / "7p8").mkdir(parents=True, exist_ok=True)
+        df.to_pickle(src / "7p8" / f"{t:04d}.pkl.gz", compression="gzip")
+    build_main(["--source-root", str(src), "--encoder", str(dec), "--output-dir", str(out), "--latent-source", "stored",
+                "--workers", "1", "--no-progress"])
+    m = json.loads((out / "manifest.json").read_text())
+    assert m["latent_dim"] == 47 and m["latent_source"] == "stored" and m["centre_index"] == 186
+    assert m["missing_lines"] == 0 and m["decoder_check_centre_l2_m_per_s"] > 0
+    df = pd.read_pickle(src / "7p8" / "0002.pkl.gz", compression="gzip")
+    row = df[(df.x == X_COORDS[3]) & (df.y == Y_COORDS[4]) & (df.z == Z_COORDS[2])]
+    np.testing.assert_array_equal(np.load(out / "7p8" / "latents.npy")[1, 4, 2, 3],
+                                  row[[f"latent_{i}" for i in range(1, 48)]].to_numpy(np.float32)[0])
+    np.testing.assert_array_equal(np.load(out / "7p8" / "v1_latent1.npy")[1, 4, 2, 3], row["latent_1"].to_numpy(np.float32)[0])
+    enc = tmp_path / "enc10.pt"
+    scripted_encoder(enc)
+    with pytest.raises(ValueError):
+        build_main(["--source-root", str(src), "--encoder", str(enc), "--output-dir", str(tmp_path / "bad"),
+                    "--latent-source", "stored", "--workers", "1", "--no-progress"])
+
+
 def test_index_train_resume(tmp_path):
     field, enc = tmp_path / "field", tmp_path / "enc.pt"
     scripted_encoder(enc)

@@ -222,7 +222,8 @@ def subset(n_total, n, seed):
 
 
 @torch.no_grad()
-def validate(model, decoder, loader, latent_dim, device, progress, delta=False, norm=None, linear_w=None):
+def validate(model, decoder, loader, latent_dim, device, progress, delta=False, norm=None, linear_w=None,
+             centre_index=CENTER_INDEX):
     """Teacher-forced validation. Returns loss and m/s metrics for transformer / persistence / ceiling."""
     model.eval()
     crit = nn.MSELoss(reduction="sum")
@@ -238,7 +239,7 @@ def validate(model, decoder, loader, latent_dim, device, progress, delta=False, 
         b = len(tokens)
 
         def centre_of(lat):
-            return decoder.decode(lat.reshape(-1, latent_dim))[:, CENTER_INDEX:CENTER_INDEX + 3].reshape(b, -1, 3)
+            return decoder.decode(lat.reshape(-1, latent_dim))[:, centre_index:centre_index + 3].reshape(b, -1, 3)
 
         keep["pred"].append(centre_of(out[:, k]).cpu())
         keep["recon"].append(centre_of(tokens[:, NUM_X:, :latent_dim]).cpu())
@@ -330,6 +331,7 @@ def main(argv=None):
     progress = not a.no_progress
     manifest = load_manifest(a.field_dir)
     latent_dim = int(manifest["latent_dim"])
+    centre_index = int(manifest.get("centre_index", CENTER_INDEX))      # older small-cube fields lack the key
     decoder_path = a.decoder or Path(manifest["encoder"])
     decoder = torch.jit.load(str(decoder_path), map_location=device).eval()
     if int(decoder.latent_dim) != latent_dim:
@@ -349,8 +351,10 @@ def main(argv=None):
     start_epoch, step, best, best_epoch, history, init_info = 0, 0, float("inf"), 0, [], None
     objective = "delta" if a.predict_delta else "absolute"
     head_zeroed, ref, ck = False, None, None
-    log.info(paint("Small-cube transformer training (OrderedTransformerV1, token width "
-                   f"{cfg.INPUT_DIM})", BOLD, MAGENTA))
+    size = ("LARGE 5x5x5 CONTROL (stored v1 latents)" if manifest.get("latent_source") == "stored"
+            else "SMALL 3x3x3 (v2 encoder latents)")
+    log.info(paint(f"Transformer training: {size} | OrderedTransformerV1, token width {cfg.INPUT_DIM}", BOLD, MAGENTA))
+    log.info(rainbow(f"INPUT SIZE: {size}"))
     if a.resume is not None:
         ck = torch.load(a.resume, map_location=device, weights_only=False)  # trusted checkpoints only
         if bool(ck.get("predict_delta", False)) != a.predict_delta:
@@ -452,7 +456,8 @@ def main(argv=None):
                 bar.set_postfix(loss=f"{loss.item():.3e}", step=step)
         train_loss = (total / n_batches).item()
         train_time = time.perf_counter() - t0
-        val_loss, m = validate(model, decoder, val_loader, latent_dim, device, progress, a.predict_delta, norm, linear_w)
+        val_loss, m = validate(model, decoder, val_loader, latent_dim, device, progress, a.predict_delta, norm, linear_w,
+                               centre_index)
         improved = val_loss < best
         if improved:
             best, best_epoch = val_loss, epoch

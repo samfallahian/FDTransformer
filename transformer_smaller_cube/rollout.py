@@ -244,12 +244,16 @@ def main(argv=None):
     if int(manifest["latent_dim"]) != latent_dim:
         raise ValueError("Field latent_dim differs from the checkpoint")
     decoder = torch.jit.load(manifest["encoder"], map_location=device).eval()
+    centre_index = int(manifest.get("centre_index", CENTER_INDEX))
+    large = manifest.get("latent_source") == "stored"
+    size_label = "Large 5x5x5 control" if large else "Small-cube"
     field = LatentField(a.field_dir)
 
     log.info(rainbow("=" * 78))
     log.info(rainbow(f"FREE-RUNNING ROLLOUT  {a.context_frames} observed -> {a.horizons} generated frames"))
     log.info(rainbow(f"checkpoint {a.checkpoint} (epoch {ck.get('epoch', '?')})"))
     log.info(rainbow("=" * 78))
+    log.info(rainbow(f"INPUT SIZE: {'LARGE 5x5x5 CONTROL (stored v1 latents)' if large else 'SMALL 3x3x3 (v2 encoder latents)'}"))
     log.info(paint(f"objective {'DELTA' if delta else 'ABSOLUTE'} | scaling {'NORMALIZED' if normalize else 'RAW'}", BOLD, CYAN)
              + f" | device {device} | batch {a.batch_size} | bootstrap {a.bootstrap}")
 
@@ -269,7 +273,7 @@ def main(argv=None):
 
     def decode_ms(lat):                                                   # (..., 26, L) -> (..., 26, 3) m/s
         flat = lat.reshape(-1, latent_dim)
-        c = decoder.decode(flat)[:, CENTER_INDEX:CENTER_INDEX + 3]
+        c = decoder.decode(flat)[:, centre_index:centre_index + 3]
         return to_ms(c.detach().cpu().numpy()).reshape(*lat.shape[:-1], 3)
 
     hs = slice(a.context_frames, a.context_frames + a.horizons)
@@ -344,6 +348,7 @@ def main(argv=None):
     a.output_dir.mkdir(parents=True, exist_ok=True)
     summary = {"checkpoint": str(a.checkpoint.resolve()), "checkpoint_epoch": ck.get("epoch"), "objective": "delta" if delta else "absolute",
                "scaling": "normalized" if normalize else "raw", "field": str(a.field_dir.resolve()),
+               "latent_source": manifest.get("latent_source", "encode"), "centre_index": centre_index,
                "encoder_sha256": manifest.get("encoder_sha256"), "eval_h5": str(a.eval_h5.resolve()),
                "context_frames": a.context_frames, "horizons": a.horizons, "samples": len(indices), "seed": a.seed,
                "sample_indices": [int(i) for i in np.sort(indices)], "bootstrap": a.bootstrap, "device": str(device),
@@ -362,7 +367,7 @@ def main(argv=None):
             w = csv.DictWriter(fh, fieldnames=list(rows_[0]))
             w.writeheader()
             w.writerows(rows_)
-    plot(paths["plot"], per_h, v1, f"Small-cube free-running rollout, {a.context_frames} -> {a.horizons} frames, "
+    plot(paths["plot"], per_h, v1, f"{size_label} free-running rollout, {a.context_frames} -> {a.horizons} frames, "
                                    f"{len(indices)} windows")
     log.info(paint("Done", BOLD, GREEN) + f" in {elapsed / 60:.1f} min | outputs in {a.output_dir}"
              + (f" | v1 windows identical: {v1_info['same_windows']}" if v1_info else ""))

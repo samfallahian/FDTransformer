@@ -318,10 +318,19 @@ so free-running results will be harder.
 5. ☐ Teacher-forced one-step baseline for v1 (large) on the same validation
    windows, against both persistence baselines. This tells representation and
    rollout problems apart (point 2 above).
-6. ☐ Large-size (v1) control trained at the same reduced budget as the small
-   cube, for a fair equal-compute comparison. Train the control with the same
-   delta objective and normalized scaling, so neither is confounded with the
-   input size (v1's published numbers use raw scaling and the absolute objective).
+6. ⏳ Large-size (v1) control trained at the same reduced budget as the small
+   cube, with the same delta objective and normalized scaling, so neither is
+   confounded with the input size (v1's published numbers use raw scaling and the
+   absolute objective). ✅ Tooling: `build_latent_field.py --latent-source stored`
+   builds a 47-latent field from v1's stored latents on the same grid, with
+   identical truth and windows. Smoke check: 6.3 windows/s, learning after 14 steps.
+   ✅ Built and trained (8 h 26 min, the same settings as small run 3).
+   Teacher-forced final-frame L2 1.299e-3 m/s (small: 2.073e-3), +69.4% over
+   latent persistence, but 1.22× its own linear baseline (1.064e-3), which v1's
+   4× more accurate codec makes much stronger. Still improving at epoch 50.
+   ⏳ Free-running rollouts (60→20, 1→79) with `rollout.py`, then small-vs-large
+   figures. Commands in `transformer_smaller_cube/README.md`
+   ("The large (5×5×5) control").
 7. ☐ Centroid-only (`transformer_centroid_only/`). Reuse the latent field's
    stored centre velocities and the recovered v1 window index; no new data pass
    is needed. Train and evaluate it the same way.
@@ -386,6 +395,38 @@ to move on to step 4. Full tables, interpretation and commands are in
 `encoder_smaller_cube/README.md`.
 
 ## Version Notes
+
+### 2026-12-13 — Large (5×5×5) control trained
+
+- `runs/large_latent47_delta_norm_e50x4000`: 47 stored v1 latents, run 3's exact
+  settings (`--predict-delta --normalize`, 50 × 4,000 windows, batch 8 × 4,
+  lr 1e-4, MPS), 8 h 26 min, best epoch 50.
+- Teacher-forced, final frame, m/s: transformer L2 1.299e-3 / RMSE 7.50e-4 /
+  MAE 4.33e-4; latent persistence 4.246e-3; true persistence 4.224e-3; linear
+  1.064e-3; ceiling 4.62e-4. +69.4% over latent persistence, 37% below the small
+  cube in m/s, but behind its own linear baseline (ratio 1.22; small: 0.99).
+- Still 2.8× above its codec ceiling (small: 1.16×) and still improving at the
+  last epoch, so it is budget-limited.
+- `rollout.py` announces the input size in a rainbow banner, labels its plot by
+  size, and records `latent_source` and `centre_index` in `summary.json`.
+  Smoke-checked on the large checkpoint (4 windows, 60→20 and 1→79).
+- Next: free-running rollouts on v1's evaluation windows, then small-vs-large
+  figures.
+
+### 2026-12-13 — Large (5×5×5) control prepared
+
+- `build_latent_field.py --latent-source stored`: builds the latent field from
+  v1's stored `latent_1`–`latent_47` (no encoding); the manifest records
+  `centre_index` (186 of 375 for v1, 39 of 81 for the small cube) and a decoder
+  check (centre L2 5.8e-4 m/s on 7p8). Truth, presence and window keys are
+  bit-identical to the small field, so the same window indexes serve both sizes.
+- `train.py` and `rollout.py` read `centre_index` from the manifest, and
+  training announces the input size in a rainbow banner.
+- Smoke check (7p8 only): 4.79M params, 6.3 windows/s, +1.06% vs latent
+  persistence at step 14. The large cube's teacher-forced linear baseline is
+  1.12e-3 m/s (small: 2.10e-3), a stronger bar.
+- Plan: train with run 3's exact settings (50 × 4,000 windows, ~8.3 h on MPS),
+  then rollouts and small-vs-large figures.
 
 ### 2026-12-13 — Small cube: run 3 complete, free-running rollouts
 

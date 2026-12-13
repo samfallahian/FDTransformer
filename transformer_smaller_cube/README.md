@@ -386,6 +386,129 @@ D=/Users/kkreth/PycharmProjects/data/transformer_smaller_cube
 # 1 observed -> 79 generated: --context-frames 1 --horizons 79 --samples 100 (v1's windows) or 1000
 ```
 
+## The large (5×5×5) control at the same settings (roadmap 6)
+
+**Why.** The small cube beats v1 by 2.5–9× free-running, but the two differ in
+more than input size. v1 was trained on CUDA with raw-scaled tokens and the
+absolute objective; run 3 used `--predict-delta --normalize` on a Mac budget. To
+attribute any difference to **input size**, the 5×5×5 model must be retrained
+with everything else equal.
+
+**What is held identical**
+
+| | small (run 3) | large control |
+|---|---|---|
+| Latents | 10, v2 small-cube encoder (3×3×3 → 10) | **47, v1's stored latents** (5×5×5 → 47), as v1 used |
+| Model | `OrderedTransformerV1`, embed 256, 8 heads, 6 layers | same; token width 52 (4.79M params) |
+| Objective / scaling | `--predict-delta --normalize` | same |
+| Windows | v1's 250k train / 2k val / 1k eval windows | **the same index files** |
+| Truth, presence, grid | `centre.npy`, `present.npy` | **bit-identical** (checked on 7p8) |
+| Budget | 50 epochs × 4,000 windows, batch 8 × 4, lr 1e-4, MPS | same (~8.3 h at 6.3 windows/s) |
+| Evaluation | `rollout.py`, 60→20 and 1→79, same windows | same |
+
+**How the field is built.** `build_latent_field.py --latent-source stored` reads
+v1's `latent_1`–`latent_47` straight from each source row (no encoding). It uses
+v1's scripted autoencoder only as the decoder for metrics, and records
+`centre_index` 186 (the centre among v1's 375 outputs; small cube: 39 of 81).
+A decoder check on 2,000 random grid points reports the centre reconstruction
+error: 5.8e-4 m/s on 7p8, v1's known codec quality. The first latent equals the
+stored `v1_latent1` exactly. ~30 s per case, ~27 GB on disk.
+
+**Smoke check** (7p8 windows only, 14 steps, MPS): 6.3 windows/s;
++1.06% vs latent persistence at step 14. Teacher-forced references for the large
+cube: latent persistence 4.36e-3, **linear 1.12e-3** (small: 2.10e-3), ceiling
+5.6e-4. The better codec gives the large cube a much stronger linear baseline,
+so its bar is higher.
+
+**Commands** (build once, ~5 min; then train, ~8.3 h):
+
+```bash
+cd /Users/kkreth/PycharmProjects/FDTransformer
+# 1. Large-cube latent field from the stored v1 latents (~5 min, ~27 GB)
+env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python transformer_smaller_cube/build_latent_field.py \
+  --latent-source stored \
+  --source-root /Users/kkreth/PycharmProjects/data/Final_Cubed_OG_Data_wLatent \
+  --encoder     transformer/Model_GEN3_05_AttentionSE_absolute_best_scripted.pt \
+  --output-dir  /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/field_v1_latent47
+
+# 2. Train the large control with run 3's exact settings (~8.3 h)
+caffeinate -i env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python transformer_smaller_cube/train.py \
+  --field-dir   /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/field_v1_latent47 \
+  --train-index /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/train_windows_all.npz \
+  --val-index   /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/val_windows_2000.npz \
+  --output-dir  transformer_smaller_cube/runs/large_latent47_delta_norm_e50x4000 \
+  --predict-delta --normalize \
+  --epochs 50 --windows-per-epoch 4000 --val-windows 400 \
+  --batch-size 8 --accum-steps 4 --lr 1e-4 --device mps
+```
+
+Resume after an interruption: the same training command plus
+`--resume transformer_smaller_cube/runs/large_latent47_delta_norm_e50x4000/last.pt`.
+
+### Large control: training result (complete, 2026-12-13)
+
+`runs/large_latent47_delta_norm_e50x4000`, from scratch, 50 epochs × 4,000
+windows, 6,250 steps, 8 h 26 min on MPS (~6.5 windows/s). Best epoch is 50
+(val latent MSE 8.83e-7). Teacher-forced, final frame, 400 val windows, m/s:
+
+| | large 5×5×5 (control) | small 3×3×3 (run 3) |
+|---|---|---|
+| Transformer L2 / RMSE / MAE | **1.299e-3** / 7.50e-4 / 4.33e-4 | 2.073e-3 / 1.20e-3 / 7.76e-4 |
+| Latent persistence L2 | 4.246e-3 | 4.389e-3 |
+| True persistence L2 | 4.224e-3 | 4.224e-3 |
+| Linear L2 | 1.064e-3 | 2.096e-3 |
+| Ceiling (codec) L2 | 4.62e-4 | 1.79e-3 |
+| Gain over latent persistence | +69.4% | +52.8% |
+| Ratio to linear | 1.22 (linear ahead) | 0.99 (tie) |
+| Transformer / ceiling | 2.8× | 1.16× |
+
+**Reading.**
+- In m/s the large control is 37% lower than the small cube, and both clear
+  both persistence baselines by a wide margin.
+- Teacher-forced, it does **not** reach its own linear baseline. v1's codec is
+  about 4× more accurate (ceiling 4.6e-4 against 1.8e-3), which makes linear
+  extrapolation in its latent space very strong.
+- The small cube sits within 16% of its ceiling; the large one is still 2.8×
+  above its ceiling. So the large model has more headroom left, and it was
+  still improving at epoch 50 (final-frame L2 1.34e-3 at epoch 40, 1.30e-3 at
+  epoch 50). It is under-trained at this budget, not saturated.
+- The val-loss numbers (latent MSE, e-6/e-7) are **not** comparable between the
+  two sizes: the latent spaces differ. Compare sizes only on the m/s lines.
+- The deciding test is free-running, where the small cube went from a
+  teacher-forced tie to beating linear by more than 2× at h20.
+
+**Rollout commands** (same protocol, windows and settings as the small-cube
+rollouts; tqdm and coloured per-horizon table, rainbow banners; each refuses to
+overwrite an existing output directory):
+
+```bash
+cd /Users/kkreth/PycharmProjects/FDTransformer
+D=/Users/kkreth/PycharmProjects/data/transformer_smaller_cube
+# 60 observed -> 20 generated, 1,000 windows
+caffeinate -i env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python transformer_smaller_cube/rollout.py \
+  --checkpoint transformer_smaller_cube/runs/large_latent47_delta_norm_e50x4000/best.pt \
+  --field-dir $D/field_v1_latent47 --eval-index $D/eval_windows_1000.npz \
+  --eval-h5 /Users/kkreth/PycharmProjects/data/evaluation_all_frames_1000.h5 \
+  --output-dir transformer_smaller_cube/rollouts/large_delta_norm_e50_ctx60_h20_n1000 \
+  --context-frames 60 --horizons 20 --samples 1000 --batch-size 50 --device mps
+# 1 observed -> 79 generated: same command with --context-frames 1 --horizons 79,
+# --samples 100 (v1's windows) and 1000, into large_delta_norm_e50_ctx1_h79_n100 / _n1000
+```
+
+**Then:** extend `plot_results.py` with small-vs-large comparison figures.
+
+**How to read the outcome**
+
+- **Large beats small free-running** → the extra neighbourhood (and the better
+  codec) helps once training is fixed. v1's poor numbers were the training setup,
+  not the input size.
+- **Small matches or beats large** → a 3×3×3 neighbourhood carries what the
+  dynamics need. That is a strong case for the cheaper input, and for trying the
+  centroid-only size next.
+- **Either way**, the published v1 comparison becomes a controlled one: same
+  model, objective, scaling, windows, budget and metrics, with only the input
+  size (and its codec) changed.
+
 ## Is the transformer worth it over a linear model?
 
 > **Update 2026-12-13: answered, yes.** Free-running, the linear model falls to
@@ -450,7 +573,7 @@ with a different and arguably more useful message.
 ## Not done yet
 
 - A teacher-forced one-step baseline for v1 on the same validation windows.
-- A large-size (v1) control trained at the same reduced budget.
+- A large-size (v1) control trained at the same reduced budget: tooling ready, see "Next: the large (5×5×5) control".
 - Re-score the best checkpoint on all 2,000 validation windows with a
   per-window paired bootstrap interval on the gain over each baseline.
 - A small MLP on the linear baseline's inputs, and optionally DMD on the latent

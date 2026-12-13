@@ -328,9 +328,17 @@ so free-running results will be harder.
    Teacher-forced final-frame L2 1.299e-3 m/s (small: 2.073e-3), +69.4% over
    latent persistence, but 1.22× its own linear baseline (1.064e-3), which v1's
    4× more accurate codec makes much stronger. Still improving at epoch 50.
-   ⏳ Free-running rollouts (60→20, 1→79) with `rollout.py`, then small-vs-large
-   figures. Commands in `transformer_smaller_cube/README.md`
-   ("The large (5×5×5) control").
+   ✅ Free-running rollouts, 60→20 (n=1000) and 1→79 (n=100), on v1's windows.
+   The large cube wins h1 by 6–8%, then the two cross near h5 and the small cube
+   leads: 12% at h79 (1→79, CI [1.04, 1.22]). In 60→20 one window (#926) diverges
+   for the large model only (0.28 m/s at h20), inflating its h20 error to 1.6×
+   small's (1.05× without it). The large control still beats its own linear
+   baseline free-running (by 27–38%) and v1 as published by 1.4–10×.
+   So v1's published numbers were mostly the training setup, and the larger
+   input does not improve free-running accuracy at this budget.
+   ⏳ Review the 1→79 n=1000 rollout (done, not yet documented), then fold the
+   small-vs-large figure into `plot_results.py`. Details in
+   `transformer_smaller_cube/README.md` ("Large control: free-running rollouts").
 7. ☐ Centroid-only (`transformer_centroid_only/`). Reuse the latent field's
    stored centre velocities and the recovered v1 window index; no new data pass
    is needed. Train and evaluate it the same way.
@@ -395,6 +403,27 @@ to move on to step 4. Full tables, interpretation and commands are in
 `encoder_smaller_cube/README.md`.
 
 ## Version Notes
+
+### 2026-12-13 — Large (5×5×5) control: free-running rollouts
+
+- `rollouts/large_delta_norm_e50_ctx60_h20_n1000` and `..._ctx1_h79_n100`: same
+  protocol, windows (identity with v1 verified) and settings as the small-cube
+  rollouts.
+- Paired comparison with the small cube on the same windows, centroid L2 m/s:
+  h1 large better (60→20: 3.77e-3 vs 4.11e-3, ratio 0.92 [0.91, 0.93]); crossover
+  near h5; small better beyond (1→79 h79: 2.50e-2 vs 2.80e-2, ratio 1.12
+  [1.04, 1.22]).
+- One large-model divergence in 60→20 (window 926, case 10p4, start 804) from h10,
+  reaching 0.28 m/s at h20 (5.5× persistence), 58% of its h20 squared error.
+  The h20 ratio is 1.60 [1.04, 2.36] with it and 1.05 without. No comparable
+  failure for the small model (worst window 0.027 m/s).
+- The large control beats its own linear baseline free-running (27% at h20,
+  38% at h79) and v1 as published (10× at h1, 1.4× at h79).
+- Draft figure `transformer_smaller_cube/figures/fig6_small_vs_large_draft.png`
+  (script beside it): error vs horizon for both settings with bootstrap bands,
+  v1 and true persistence, and the paired large ÷ small ratio.
+- Pending: the 1→79 n=1000 rollout is complete but not yet reviewed or
+  committed; then the centroid-only size (roadmap 7).
 
 ### 2026-12-13 — Large (5×5×5) control trained
 

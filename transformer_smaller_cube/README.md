@@ -509,6 +509,62 @@ caffeinate -i env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python trans
   model, objective, scaling, windows, budget and metrics, with only the input
   size (and its codec) changed.
 
+### Large control: free-running rollouts (2026-12-13, first two settings)
+
+Scored with `rollout.py` on v1's evaluation windows, with the same protocol and
+settings as the small-cube rollouts (`rollouts/large_delta_norm_e50_ctx60_h20_n1000`,
+`rollouts/large_delta_norm_e50_ctx1_h79_n100`; v1 window identity verified for
+both). The large ÷ small ratio is paired: the same windows, 95% bootstrap
+interval (2,000 resamples). Centroid L2 in m/s:
+
+| setting | h | small 3×3×3 | large 5×5×5 | large ÷ small | large's linear | true persistence | v1 as published |
+|---|---|---|---|---|---|---|---|
+| 60→20, n=1000 | 1 | 4.11e-3 | **3.77e-3** | **0.92** [0.91, 0.93] | 4.11e-3 | 4.24e-3 | 3.88e-2 |
+| | 5 | 7.91e-3 | 7.95e-3 | 1.01 [1.00, 1.01] | 1.10e-2 | 1.17e-2 | |
+| | 10 | **9.60e-3** | 1.04e-2 | 1.08 [1.03, 1.18] | 1.68e-2 | 1.83e-2 | |
+| | 20 | **1.30e-2** | 2.07e-2 | 1.60 [1.04, 2.36] | 2.83e-2 | 3.02e-2 | 3.24e-2 |
+| | 20, without window 926 | 1.30e-2 | 1.37e-2 | 1.05 | | | |
+| 1→79, n=100 | 1 | 4.33e-3 | **4.05e-3** | **0.94** [0.90, 0.97] | 4.22e-3 | 4.18e-3 | |
+| | 20 | **1.27e-2** | 1.32e-2 | 1.04 [1.02, 1.08] | 2.82e-2 | 2.82e-2 | |
+| | 79 | **2.50e-2** | 2.80e-2 | 1.12 [1.04, 1.22] | 4.52e-2 | 4.52e-2 | 3.97e-2 |
+
+![Free-running error, small vs large, identical training and windows](figures/fig6_small_vs_large_draft.png)
+
+*Draft figure (`figures/fig6_small_vs_large_draft.py`): to be folded into
+`plot_results.py` once the 1→79 n=1000 comparison is reviewed.*
+
+**Reading.**
+- **The large cube wins only the first 1–2 frames**, by 6–8% (the intervals
+  exclude 1). This matches its 4× more accurate codec and its lower
+  teacher-forced error.
+- **The two cross over near h5; from there the small cube is better**, and its
+  lead grows with horizon: 4% at h20 and 12% at h79 in 1→79, with the intervals
+  excluding 1 from h5. In 60→20 the small cube leads by 5% at h20 even with the
+  outlier below removed.
+- **The large model has one catastrophic divergence.** On window 926 (case
+  10p4, start frame 804) it tracks well to h9, then runs away: 0.057 m/s at h10
+  and 0.28 m/s at h20, 5.5× persistence. Linear, persistence and the small model
+  all stay sensible on the same window. This one window is 58% of the large
+  model's squared error at h20, hence the wide interval. The small model's worst
+  window of 1,000 at h20 is 0.027 m/s. It is kept in the headline numbers (it is
+  a real robustness difference) and shown without it alongside.
+- **Both are far ahead of every baseline and of v1.** Free-running, the large
+  control beats its own linear baseline by 27% at h20 (60→20) and 38% at h79,
+  reversing its teacher-forced deficit (ratio 1.22). It beats v1 as published by
+  10× at h1 and 1.4× at h79 with the same 5×5×5 input and 47 latents.
+
+**What it means.**
+- **v1's published numbers were mostly the training setup.** The same input
+  size, retrained with the delta target and normalized inputs on a Mac budget,
+  cuts v1's error 1.4–10×.
+- **The larger input does not buy free-running accuracy at this budget.** It
+  buys a better first step, then drifts faster and can diverge. The 3×3×3 is
+  equal or better beyond ~5 frames at a quarter of the input. That supports the
+  cheaper input and motivates the centroid-only size.
+- **Caveats.** The large model was still improving at epoch 50, so part of the
+  gap may close with more budget. The 1→79 comparison above uses 100 windows;
+  the n=1000 run is done and is to be reviewed and documented next.
+
 ## Is the transformer worth it over a linear model?
 
 > **Update 2026-12-13: answered, yes.** Free-running, the linear model falls to

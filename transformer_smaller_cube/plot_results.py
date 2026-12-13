@@ -10,11 +10,22 @@ Figures (written to --output-dir, overwritten on each run; they are derived file
   fig2_rollout_60to20     error vs horizon, 60 observed -> 20 generated frames, 95% bands
   fig3_ratio_to_linear    transformer / linear error ratio vs horizon, both settings, 95% bands
   fig4_training_curves    teacher-forced final-frame error vs optimiser step, runs 1-3
-  fig5_headline           error 1 and 20 frames ahead (60 observed), all methods side by side
+  fig5_headline           error 1 and 20 frames ahead (60 observed), all methods side by side,
+                          including the large (5x5x5) control trained identically
+  fig6_small_vs_large     small 3x3x3 vs large 5x5x5 control, both settings at 1,000 windows,
+                          95% bands, and the paired large / small error ratio
+  fig7_per_window         per-window final-horizon error, large vs small (paired scatter),
+                          with the divergent windows marked
 
 Colour follows the method in every figure (validated palette, adjacent CVD dE >= 11.8):
 transformer blue, linear orange, true persistence aqua; v1 and the encoder ceiling are
-neutral references. Every line is labelled directly at its end.
+neutral references. Input size is ordinal, so it is a one-hue blue ramp (validated with
+--ordinal): small #257de0 (the default transformer blue), large #0e3d7e, and #84b9f3
+reserved for centroid-only. Every line is labelled directly at its end.
+
+Divergent window: a free-running window whose component RMSE exceeds DIVERGE_RMSE (0.1 m/s)
+at any horizon. That is above the worst error of persistence or linear in any window of
+any setting (0.089 m/s), so it marks a model that has run away, not a hard window.
 """
 import argparse
 import csv
@@ -35,6 +46,9 @@ COLOR = {"transformer": "#257de0", "linear": "#f47230", "true_persistence": "#00
 LABEL = {"transformer": "Small-cube transformer", "linear": "Linear (= latent persistence)",
          "true_persistence": "True persistence", "v1": "v1 transformer (5×5×5)", "ceiling": "Encoder ceiling"}
 STYLE = {"v1": "--", "ceiling": ":"}
+SIZE_COLOR = {"small": "#257de0", "large": "#0e3d7e", "centroid": "#84b9f3"}   # ordinal blue ramp
+SIZE_LABEL = {"small": "Small 3×3×3", "large": "Large 5×5×5 control"}
+DIVERGE_RMSE = 0.1                                # m/s, component RMSE; see the module docstring
 SCALE, UNIT = 1e3, "×10⁻³ m/s"                    # errors are plotted in units of 1e-3 m/s
 
 
@@ -60,19 +74,21 @@ def caption(fig, text):
 
 
 def end_labels(ax, items, x_end, log=False, min_gap=0.055):
-    """Direct labels at line ends, nudged apart. items: [(y, text, colour)]."""
+    """Direct labels at line ends, nudged apart. items: [(y, text, colour)] or [(y, text, colour, linestyle)];
+    the swatch shows the line style, so two lines of one colour stay distinguishable."""
     lo, hi = ax.get_ylim()
     f = (lambda v: np.log10(v)) if log else (lambda v: v)
     finv = (lambda v: 10 ** v) if log else (lambda v: v)
     span = f(hi) - f(lo)
-    pos = sorted([(f(y), t, c) for y, t, c in items])
+    pos = sorted([(f(it[0]), it[1], it[2], it[3] if len(it) > 3 else "-") for it in items])
     placed = []
-    for y, t, c in pos:
+    for y, t, c, ls in pos:
         if placed and y - placed[-1][0] < min_gap * span:
             y = placed[-1][0] + min_gap * span
-        placed.append([y, t, c])
-    for y, t, c, *ls in placed:
-        ax.annotate("━━", (x_end, finv(y)), xytext=(5, 0), textcoords="offset points", va="center", fontsize=8.5,
+        placed.append([y, t, c, ls])
+    swatch = {"-": "━━", "--": "╍╍", ":": "┅┅"}
+    for y, t, c, ls in placed:
+        ax.annotate(swatch.get(ls, "━━"), (x_end, finv(y)), xytext=(5, 0), textcoords="offset points", va="center", fontsize=8.5,
                     color=c, annotation_clip=False)
         ax.annotate(t, (x_end, finv(y)), xytext=(24, 0), textcoords="offset points", va="center", fontsize=8.5,
                     color=INK, annotation_clip=False)
@@ -116,12 +132,12 @@ def rollout_figure(rdir, out, name, title, v1_note):
         if m != "ceiling":
             ax.fill_between(x, d["lo"] * SCALE, d["hi"] * SCALE, color=COLOR[m], alpha=0.18, lw=0)
         ax.plot(x, d["mid"] * SCALE, color=COLOR[m], lw=2.2 if m == "transformer" else 1.6, ls=STYLE.get(m, "-"))
-        ends.append((d["mid"][-1] * SCALE, LABEL[m], COLOR[m]))
+        ends.append((d["mid"][-1] * SCALE, LABEL[m], COLOR[m], STYLE.get(m, "-")))
     v1 = s.get("v1_per_horizon")
     if v1:
         y = np.asarray([r["autoregressive_v1"]["global_centroid_l2"] for r in v1]) * SCALE
         ax.plot(x[:len(y)], y, color=COLOR["v1"], lw=1.2, ls="--")
-        ends.append((y[-1], LABEL["v1"], COLOR["v1"]))
+        ends.append((y[-1], LABEL["v1"], COLOR["v1"], "--"))
     ax.set_xlim(1, hs)
     ax.set_ylim(0, None)
     ax.set_xlabel("Frames ahead (forecast horizon)")
@@ -137,7 +153,7 @@ def rollout_figure(rdir, out, name, title, v1_note):
 
 def ratio_figure(rdirs, out):
     fig, ax = plt.subplots(figsize=(7.2, 3.6))
-    shades = {"60 observed → 20 forecast": ("#257de0", "-"), "1 observed → 79 forecast": ("#0e3d7e", "--")}
+    shades = {"60 observed → 20 forecast": (COLOR["transformer"], "-"), "1 observed → 79 forecast": (COLOR["transformer"], "--")}
     ends, xmax = [], 0
     for (lab, rdir) in rdirs:
         rows = read_csv(rdir / "per_horizon.csv")
@@ -148,7 +164,7 @@ def ratio_figure(rdirs, out):
         c, ls = shades[lab]
         ax.fill_between(x, lo, hi, color=c, alpha=0.18, lw=0)
         ax.plot(x, y, color=c, lw=2, ls=ls)
-        ends.append((y[-1], lab, c))
+        ends.append((y[-1], lab, c, ls))
         xmax = max(xmax, x[-1])
     ax.axhline(1.0, color=INK2, lw=1)
     ax.annotate("equal to linear", (xmax, 1.0), xytext=(-4, 4), textcoords="offset points", ha="right",
@@ -157,7 +173,7 @@ def ratio_figure(rdirs, out):
     ax.set_ylim(0.3, 1.1)
     ax.set_xlabel("Frames ahead (forecast horizon)")
     ax.set_ylabel("Transformer error ÷ linear error")
-    ax.set_title("Transformer error relative to the free-running linear model")
+    ax.set_title("Small-cube transformer error relative to the free-running linear model")
     end_labels(ax, ends, xmax)
     caption(fig, "Ratio of centroid L2 errors; below 1 means the transformer is more accurate. Shaded: 95% paired "
                  "bootstrap interval over the 1,000 evaluation windows.")
@@ -178,7 +194,7 @@ def training_figure(runs, out):
         x = np.asarray([int(r["step"]) for r in rows])
         y = np.asarray([float(r["final_transformer_global_centroid_l2"]) for r in rows]) * SCALE
         ax.plot(x, y, color=c, lw=2.2 if "Run 3" in lab else 1.5, ls=ls, marker="o" if len(x) < 15 else None, ms=3)
-        ends.append((y[-1], lab, c))
+        ends.append((y[-1], lab, c, ls))
         xmax = max(xmax, x[-1])
         if "final_linear_global_centroid_l2" in rows[-1] and rows[-1]["final_linear_global_centroid_l2"]:
             ref = rows[-1]
@@ -191,7 +207,7 @@ def training_figure(runs, out):
                                 ("final_reconstruction_global_centroid_l2", "Encoder ceiling", "#9c9c9c", ":")):
             v = float(ref[key]) * SCALE
             ax.axhline(v, color=c, lw=1.1, ls=ls, zorder=1)
-            ends.append((v, lab, c))
+            ends.append((v, lab, c, ls))
     ax.set_ylim(1.5, None)
     ax.yaxis.set_major_locator(matplotlib.ticker.FixedLocator([2, 3, 5, 10, 20, 50]))
     ax.yaxis.set_major_formatter(matplotlib.ticker.ScalarFormatter())
@@ -205,33 +221,194 @@ def training_figure(runs, out):
     return save(fig, out, "fig4_training_curves")
 
 
-def headline_figure(rdir, out):
+def headline_figure(rdir, out, large_rdir=None):
     s = json.loads((rdir / "summary.json").read_text())
     ph, v1 = s["per_horizon"], s.get("v1_per_horizon")
-    methods = ["transformer", "linear", "true_persistence"] + (["v1"] if v1 else [])
-    fig, axes = plt.subplots(1, 2, figsize=(7.4, 2.9), sharex=True)
+    large = json.loads((large_rdir / "summary.json").read_text())["per_horizon"] if large_rdir else None
+    rows = [("Small 3×3×3", COLOR["transformer"], lambda h: ph[h - 1]["transformer"])]
+    if large:
+        rows.append(("Large 5×5×5 control", SIZE_COLOR["large"], lambda h: large[h - 1]["transformer"]))
+    rows += [("Linear", COLOR["linear"], lambda h: ph[h - 1]["linear"]),
+             ("True persistence", COLOR["true_persistence"], lambda h: ph[h - 1]["true_persistence"])]
+    if v1:
+        rows.append(("v1 as published (5×5×5)", "#666666", lambda h: v1[h - 1]["autoregressive_v1"]))
+    fig, axes = plt.subplots(1, 2, figsize=(7.6, 0.55 * len(rows) + 0.9), sharex=True)
     for ax, h in zip(axes, (1, 20)):
-        vals = [SCALE * (ph[h - 1][m]["global_centroid_l2"] if m != "v1" else v1[h - 1]["autoregressive_v1"]["global_centroid_l2"])
-                for m in methods]
-        y = np.arange(len(methods))[::-1]
-        ax.barh(y, vals, height=0.62, color=[COLOR[m] if m != "v1" else "#666666" for m in methods], edgecolor="white",
-                linewidth=2)
+        vals = [SCALE * get(h)["global_centroid_l2"] for _, _, get in rows]
+        y = np.arange(len(rows))[::-1]
+        ax.barh(y, vals, height=0.62, color=[c for _, c, _ in rows], edgecolor="white", linewidth=2)
         for yi, v in zip(y, vals):
             ax.annotate(f"{v:.2f}", (v, yi), xytext=(4, 0), textcoords="offset points", va="center", fontsize=8, color=INK)
-        ax.set_yticks(y, [LABEL[m].replace(" (= latent persistence)", "") for m in methods])
+        ax.set_yticks(y, [lab for lab, _, _ in rows])
         ax.set_title(f"{h} frame{'s' if h > 1 else ''} ahead", fontsize=10)
         ax.grid(axis="y", visible=False)
+        ax.set_axisbelow(True)
         ax.tick_params(axis="y", colors=INK)
     axes[1].set_yticklabels([])
-    axes[0].set_xlabel(f"Centroid velocity error, L2 ({UNIT})")
-    axes[1].set_xlabel(f"Centroid velocity error, L2 ({UNIT})")
+    for ax in axes:
+        ax.set_xlabel(f"Centroid velocity error, L2 ({UNIT})")
     axes[0].set_xlim(0, max(axes[0].get_xlim()[1], axes[1].get_xlim()[1]) * 1.18)
     fig.suptitle("Forecast error after 60 observed frames, free-running", x=0.01, ha="left", fontweight="bold", fontsize=11)
     fig.tight_layout()
-    caption(fig, f"{s['samples']:,} evaluation windows, identical for every method including v1. v1 differs in input "
-                 "size and also in training setup (raw inputs, absolute target), so this is not yet a controlled "
-                 "size comparison.")
+    note = ("The small cube and the large control share the model, objective, input scaling, training windows and "
+            "budget; only the input size (and its encoder) differs. v1 is the same 5×5×5 input as published, "
+            "trained with raw inputs and an absolute target." if large else
+            "v1 differs in input size and also in training setup (raw inputs, absolute target), so this is not yet "
+            "a controlled size comparison.")
+    caption(fig, f"{s['samples']:,} evaluation windows, identical for every method including v1. Linear is fitted on "
+                 f"the small-cube latents. {note}")
     return save(fig, out, "fig5_headline")
+
+
+def per_window(rdir, methods=("transformer", "true_persistence", "linear")):
+    """{method: (windows, horizons) component RMSE}, plus the window ids, from per_sequence.csv."""
+    raw = {}
+    for r in read_csv(rdir / "per_sequence.csv"):
+        if r["method"] in methods:
+            raw.setdefault(r["method"], {}).setdefault(int(r["sample_index"]), {})[int(r["horizon"])] = float(r["rmse"])
+    ids = sorted(next(iter(raw.values())))
+    hs = sorted(raw[methods[0]][ids[0]])
+    return {m: np.asarray([[raw[m][i][h] for h in hs] for i in ids]) for m in raw}, np.asarray(ids)
+
+
+def divergent(rmse):
+    """Boolean mask of windows whose error ever exceeds DIVERGE_RMSE."""
+    return (rmse > DIVERGE_RMSE).any(axis=1)
+
+
+def paired_compare(small_dir, large_dir, n_boot=2000, seed=0):
+    """Small vs large on identical windows: L2 per horizon with bands, paired ratio with CI, with and without
+    the large model's divergent windows."""
+    S, ids_s = per_window(small_dir)
+    L, ids_l = per_window(large_dir)
+    if not np.array_equal(ids_s, ids_l):
+        raise ValueError(f"window sets differ: {small_dir} vs {large_dir}")
+    rng = np.random.default_rng(seed)
+    n = len(ids_s)
+    idx = rng.integers(0, n, size=(n_boot, n))
+    sse_s, sse_l = 3 * S["transformer"] ** 2, 3 * L["transformer"] ** 2   # (windows, horizons), squared vector L2
+    div = divergent(L["transformer"]) | divergent(S["transformer"])
+    keep = ~div
+
+    def l2(sse):
+        return np.sqrt(sse.mean(0))
+
+    def band(sse):
+        b = np.sqrt(sse[idx].mean(1))
+        return np.percentile(b, 2.5, 0), np.percentile(b, 97.5, 0)
+
+    rb = np.sqrt(sse_l[idx].sum(1) / sse_s[idx].sum(1))
+    return {"h": np.arange(1, sse_s.shape[1] + 1), "ids": ids_s, "div": div,
+            "small": l2(sse_s), "large": l2(sse_l), "large_keep": l2(sse_l[keep]), "small_band": band(sse_s),
+            "large_band": band(sse_l), "persistence": l2(3 * S["true_persistence"] ** 2),
+            "linear_small": l2(3 * S["linear"] ** 2), "linear_large": l2(3 * L["linear"] ** 2),
+            "ratio": np.sqrt(sse_l.sum(0) / sse_s.sum(0)), "ratio_lo": np.percentile(rb, 2.5, 0),
+            "ratio_hi": np.percentile(rb, 97.5, 0), "ratio_keep": np.sqrt(sse_l[keep].sum(0) / sse_s[keep].sum(0)),
+            "rmse_small": S["transformer"], "rmse_large": L["transformer"]}
+
+
+def v1_curve(*summaries):
+    for path in summaries:
+        if path and (path / "summary.json").is_file():
+            v1 = json.loads((path / "summary.json").read_text()).get("v1_per_horizon")
+            if v1:
+                return np.asarray([r["autoregressive_v1"]["global_centroid_l2"] for r in v1])
+    return None
+
+
+def small_vs_large_figure(settings, out):
+    """settings: [(title, compare_dict, v1_curve_or_None, v1_note)]."""
+    fig, axes = plt.subplots(1, 3, figsize=(17, 4.8), gridspec_kw={"width_ratios": [1, 1.3, 1], "wspace": 0.95})
+    cl, cs, cp = SIZE_COLOR["large"], SIZE_COLOR["small"], COLOR["true_persistence"]
+    for ax, (title, d, v1, _) in zip(axes[:2], settings):
+        h, ends = d["h"], []
+        ax.plot(h, d["persistence"] * SCALE, color=cp, lw=1.6)
+        ends.append((d["persistence"][-1] * SCALE, "True persistence", cp))
+        if v1 is not None:
+            y = v1[:len(h)] * SCALE
+            ax.plot(h[:len(y)], y, color=INK, lw=1.1, ls="--")
+            ends.append((y[-1], "v1 as published", INK, "--"))
+        for key, c, lab in (("small", cs, SIZE_LABEL["small"]), ("large", cl, SIZE_LABEL["large"])):
+            lo, hi = d[key + "_band"]
+            ax.fill_between(h, lo * SCALE, hi * SCALE, color=c, alpha=0.16, lw=0)
+            ax.plot(h, d[key] * SCALE, color=c, lw=2.2)
+            ends.append((d[key][-1] * SCALE, lab, c))
+        nd = int(d["div"].sum())
+        if nd:
+            ax.plot(h, d["large_keep"] * SCALE, color=cl, lw=1.4, ls=":")
+            ends.append((d["large_keep"][-1] * SCALE, f"Large, {nd} divergent removed", cl, ":"))
+        ax.set_xlim(1, h[-1])
+        ax.set_ylim(0, None)
+        ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer=True))
+        ax.set_xlabel("Frames ahead (forecast horizon)")
+        ax.set_ylabel(f"Centroid velocity error, L2 ({UNIT})")
+        ax.set_title(title)
+        end_labels(ax, ends, h[-1], min_gap=0.06)
+    ax = axes[2]
+    for (title, d, _, _), ls in zip(settings, ("-", "--")):
+        lab = title.split(",")[0].replace(" observed", "").replace(" forecast", "")
+        ax.fill_between(d["h"], d["ratio_lo"], d["ratio_hi"], color=cl, alpha=0.14, lw=0)
+        ax.plot(d["h"], d["ratio"], color=cl, lw=2, ls=ls)
+        ax.annotate(lab, (d["h"][-1], d["ratio"][-1]), xytext=(5, 0), textcoords="offset points", va="center",
+                    fontsize=8.5, color=INK, annotation_clip=False)
+        if d["div"].any():
+            ax.plot(d["h"], d["ratio_keep"], color=cl, lw=1.2, ls=":")
+    ax.axhline(1.0, color=INK2, lw=1)
+    ax.set_xscale("log")
+    ticks = [1, 2, 5, 10, 20, 40, 79]
+    ax.set_xticks(ticks, [str(t) for t in ticks])
+    ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    ax.set_xlim(1, 79)
+    ax.set_ylim(0.8, None)
+    ax.text(1.15, 1.2, "↑ small better", fontsize=8, color=INK2, va="bottom")
+    ax.text(1.15, 0.86, "↓ large better", fontsize=8, color=INK2, va="top")
+    ax.text(1.15, 2.3, "dotted: divergent windows removed", fontsize=8, color=INK2, va="top")
+    ax.set_xlabel("Frames ahead (log scale)")
+    ax.set_ylabel("Large error ÷ small error")
+    ax.set_title("Large ÷ small, paired 95% interval")
+    fig.suptitle("Small 3×3×3 vs large 5×5×5, identical training, free-running on identical windows", x=0.01,
+                 ha="left", fontweight="bold", fontsize=12, y=1.02)
+    notes = " ".join(n for *_, n in settings if n)
+    caption(fig, "Both trained with the delta target and normalized inputs, 50 × 4,000 windows on MPS. Shaded: 95% "
+                 "bootstrap interval over windows (ratio: paired, same windows). Divergent window: component RMSE "
+                 f"above {DIVERGE_RMSE} m/s at any horizon (persistence and linear never exceed 0.089 m/s). {notes}")
+    return save(fig, out, "fig6_small_vs_large")
+
+
+def per_window_figure(settings, out):
+    """settings: [(title, compare_dict)]. Paired scatter of final-horizon error per window."""
+    fig, axes = plt.subplots(1, 2, figsize=(10.5, 4.6), gridspec_kw={"wspace": 0.3})
+    for ax, (title, d) in zip(axes, settings):
+        xs = np.sqrt(3) * d["rmse_small"][:, -1] * SCALE
+        ys = np.sqrt(3) * d["rmse_large"][:, -1] * SCALE
+        div = d["div"]
+        ax.scatter(xs[~div], ys[~div], s=7, color=SIZE_COLOR["large"], alpha=0.35, lw=0)
+        ax.scatter(xs[div], ys[div], s=46, facecolor="white", edgecolor=SIZE_COLOR["large"], lw=1.6, zorder=3)
+        for i in np.flatnonzero(div):
+            ax.annotate(f"window {d['ids'][i]}", (xs[i], ys[i]), xytext=(6, -2), textcoords="offset points",
+                        fontsize=8, color=INK, va="top")
+        lo = min(xs.min(), ys.min()) * 0.8
+        hi = max(xs.max(), ys.max()) * 1.25
+        ax.plot([lo, hi], [lo, hi], color=INK2, lw=1)
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_xlim(lo, hi)
+        ax.set_ylim(lo, hi)
+        ax.set_aspect("equal")
+        worse = 100 * (ys > xs).mean()
+        med = np.median(ys / xs)
+        ax.text(0.97, 0.04, f"large worse in {worse:.0f}% of windows\nmedian large ÷ small {med:.2f}\n"
+                            f"{int(div.sum())} divergent (circled)", transform=ax.transAxes, va="bottom", ha="right",
+                fontsize=8.5, color=INK)
+        ax.annotate("equal error", (hi / 1.6, hi / 1.6), xytext=(4, -10), textcoords="offset points", fontsize=8,
+                    color=INK2, rotation=45, ha="left", va="top")
+        ax.set_xlabel(f"Small 3×3×3 error ({UNIT}, log)")
+        ax.set_ylabel(f"Large 5×5×5 error ({UNIT}, log)")
+        ax.set_title(title)
+    caption(fig, "Each dot is one evaluation window, scored at the final horizon (centroid L2 of that window). Above "
+                 "the diagonal, the large control is worse on that window. 1,000 windows per panel, identical for both "
+                 f"sizes. Divergent: component RMSE above {DIVERGE_RMSE} m/s at any horizon.")
+    return save(fig, out, "fig7_per_window")
 
 
 def main(argv=None):
@@ -269,10 +446,29 @@ def main(argv=None):
     if r20.is_dir():
         made.append(rollout_figure(r20, a.output_dir, "fig2_rollout_60to20",
                                    "Forecast error after 60 observed frames", "v1 (dashed) on the same windows."))
-        made.append(headline_figure(r20, a.output_dir))
+        large20 = a.rollouts_dir / f"large_{a.tag}_ctx60_h20_n1000"
+        made.append(headline_figure(r20, a.output_dir, large20 if large20.is_dir() else None))
     pairs = [(lab, d) for lab, d in (("60 observed → 20 forecast", r20), ("1 observed → 79 forecast", r79)) if d.is_dir()]
     if pairs:
         made.append(ratio_figure(pairs, a.output_dir))
+    l20, l79 = a.rollouts_dir / f"large_{a.tag}_ctx60_h20_n1000", a.rollouts_dir / f"large_{a.tag}_ctx1_h79_n1000"
+    if all(d.is_dir() for d in (r20, r79, l20, l79)):
+        c20, c79 = paired_compare(r20, l20), paired_compare(r79, l79)
+        made.append(small_vs_large_figure(
+            [("60 observed → 20 forecast, 1,000 windows", c20, v1_curve(r20), ""),
+             ("1 observed → 79 forecast, 1,000 windows", c79, v1_curve(r79_100),
+              "v1 (dashed, 1 → 79) was evaluated on 100 of these windows only.")], a.output_dir))
+        made.append(per_window_figure([("60 → 20: error 20 frames ahead", c20),
+                                       ("1 → 79: error 79 frames ahead", c79)], a.output_dir))
+        for lab, c in (("60->20", c20), ("1->79", c79)):
+            for hh in sorted({1, 5, 10, 20, int(c["h"][-1])} & set(c["h"].tolist())):
+                k = hh - 1
+                print(f"{lab} h{hh:<3d} small {c['small'][k]:.3e}  large {c['large'][k]:.3e}  ratio {c['ratio'][k]:.3f} "
+                      f"[{c['ratio_lo'][k]:.3f}, {c['ratio_hi'][k]:.3f}]  without divergent {c['ratio_keep'][k]:.3f}  "
+                      f"large w/o div {c['large_keep'][k]:.3e}  linear(large) {c['linear_large'][k]:.3e}  "
+                      f"persistence {c['persistence'][k]:.3e}")
+            print(f"{lab} divergent windows: {c['ids'][c['div']].tolist()}  "
+                  f"(small-model divergences: {int(divergent(c['rmse_small']).sum())})")
     if a.runs_dir.is_dir():
         made.append(training_figure(a.runs_dir, a.output_dir))
     print(f"wrote {len(made)} figures (PNG + PDF) to {a.output_dir}: {', '.join(sorted(made))}")

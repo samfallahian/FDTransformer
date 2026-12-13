@@ -328,17 +328,20 @@ so free-running results will be harder.
    Teacher-forced final-frame L2 1.299e-3 m/s (small: 2.073e-3), +69.4% over
    latent persistence, but 1.22× its own linear baseline (1.064e-3), which v1's
    4× more accurate codec makes much stronger. Still improving at epoch 50.
-   ✅ Free-running rollouts, 60→20 (n=1000) and 1→79 (n=100), on v1's windows.
-   The large cube wins h1 by 6–8%, then the two cross near h5 and the small cube
-   leads: 12% at h79 (1→79, CI [1.04, 1.22]). In 60→20 one window (#926) diverges
-   for the large model only (0.28 m/s at h20), inflating its h20 error to 1.6×
-   small's (1.05× without it). The large control still beats its own linear
-   baseline free-running (by 27–38%) and v1 as published by 1.4–10×.
-   So v1's published numbers were mostly the training setup, and the larger
-   input does not improve free-running accuracy at this budget.
-   ⏳ Review the 1→79 n=1000 rollout (done, not yet documented), then fold the
-   small-vs-large figure into `plot_results.py`. Details in
-   `transformer_smaller_cube/README.md` ("Large control: free-running rollouts").
+   ✅ Free-running rollouts on v1's windows: 60→20 (n=1000), 1→79 (n=100 and
+   n=1000), compared pairwise with the small cube on the same windows. The large
+   cube wins the first step (ratio 0.92–0.94 at h1). From h5 the small cube is
+   better in the typical window (1→79: 1.03 at h5 rising to 1.12 at h79, with
+   divergent windows removed), and the large model is worse in about 60% of
+   windows. The large model also **diverges in 3 of 2,000 window-rollouts**
+   (component RMSE up to 0.6 m/s; the small model never does), which takes its
+   1→79 h79 error up to persistence level (ratio 1.69 with them).
+   It still beats v1 as published by 10× at h1. Conclusions: v1's published
+   numbers were mostly its training setup, and the larger input does not
+   improve free-running accuracy or stability at this budget.
+   Figures: `transformer_smaller_cube/figures/fig6_small_vs_large.png` and
+   `fig7_per_window.png`; details in `transformer_smaller_cube/README.md`
+   ("Large control: free-running rollouts").
 7. ☐ Centroid-only (`transformer_centroid_only/`). Reuse the latent field's
    stored centre velocities and the recovered v1 window index; no new data pass
    is needed. Train and evaluate it the same way.
@@ -403,6 +406,27 @@ to move on to step 4. Full tables, interpretation and commands are in
 `encoder_smaller_cube/README.md`.
 
 ## Version Notes
+
+### 2026-12-13 — Large (5×5×5) control: 1→79 at 1,000 windows, figures
+
+- `rollouts/large_delta_norm_e50_ctx1_h79_n1000` (1,000 windows, 8 min). Paired
+  with the small cube on the same windows, centroid L2 m/s: h1 4.06e-3 vs
+  4.30e-3 (ratio 0.944 [0.933, 0.955], large better); h20 1.39e-2 vs 1.34e-2
+  (1.043 [1.029, 1.056]); h79 4.81e-2 vs 2.85e-2 (1.688 [1.104, 2.447]; 1.117
+  with divergent windows removed).
+- Divergent window (component RMSE > 0.1 m/s at any horizon, above the worst
+  persistence or linear error anywhere, 0.089): large model 3 of 2,000
+  window-rollouts (926 in 60→20; 769 and 594 in 1→79, both case 11p4, after
+  h50); small model none. They are 56% of the large model's final-horizon
+  squared error in both settings.
+- `plot_results.py`: new fig6_small_vs_large (both settings at n=1000, 95% bands,
+  paired large ÷ small ratio, dotted curves with the divergent windows removed)
+  and fig7_per_window (paired scatter of final-horizon error per window,
+  divergent windows circled). fig5_headline gains the large control. Input size
+  is an ordinal one-hue blue ramp (small #257de0, large #0e3d7e, #84b9f3
+  reserved for centroid-only; validated with --ordinal), so fig3 now separates
+  its two settings by line style. Direct-label swatches show the line style.
+- The draft fig6 script and image are removed (superseded).
 
 ### 2026-12-13 — Large (5×5×5) control: free-running rollouts
 

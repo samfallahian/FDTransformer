@@ -332,7 +332,13 @@ interval is below 1, and true persistence wins only at h=1 (by 1.6%).
 
 ![Training progress, runs 1-3](figures/fig4_training_curves.png)
 
-Regenerate after any new rollout or run (about 3 s, CPU only, reads committed
+fig5 also carries the large (5×5×5) control. fig6 (small vs large, both
+settings, paired ratio) and fig7 (per-window paired scatter, divergent windows
+circled) are shown in "Large control: free-running rollouts" below. Input size
+is drawn as a one-hue blue ramp (small `#257de0`, large `#0e3d7e`, `#84b9f3`
+reserved for centroid-only), validated as an ordinal palette.
+
+Regenerate after any new rollout or run (about 6 s, CPU only, reads committed
 results only; figures are overwritten):
 
 ```bash
@@ -509,61 +515,99 @@ caffeinate -i env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python trans
   model, objective, scaling, windows, budget and metrics, with only the input
   size (and its codec) changed.
 
-### Large control: free-running rollouts (2026-12-13, first two settings)
+### Large control: free-running rollouts (complete, 2026-12-13)
 
 Scored with `rollout.py` on v1's evaluation windows, with the same protocol and
-settings as the small-cube rollouts (`rollouts/large_delta_norm_e50_ctx60_h20_n1000`,
-`rollouts/large_delta_norm_e50_ctx1_h79_n100`; v1 window identity verified for
-both). The large ÷ small ratio is paired: the same windows, 95% bootstrap
-interval (2,000 resamples). Centroid L2 in m/s:
+settings as the small-cube rollouts:
+`rollouts/large_delta_norm_e50_ctx60_h20_n1000` (8 min),
+`rollouts/large_delta_norm_e50_ctx1_h79_n100` and
+`rollouts/large_delta_norm_e50_ctx1_h79_n1000` (8 min). v1 window identity is
+verified for the two settings v1 itself ran (60→20 n=1000, 1→79 n=100). Every
+comparison with the small cube is **paired**: the same windows, with a 95%
+bootstrap interval from 2,000 resamples of windows. Centroid L2, m/s.
 
-| setting | h | small 3×3×3 | large 5×5×5 | large ÷ small | large's linear | true persistence | v1 as published |
+**60 observed → 20 forecast (1,000 windows)**
+
+| h | small 3×3×3 | large 5×5×5 | large ÷ small [95% CI] | without divergent | large's linear | true persistence | v1 as published |
 |---|---|---|---|---|---|---|---|
-| 60→20, n=1000 | 1 | 4.11e-3 | **3.77e-3** | **0.92** [0.91, 0.93] | 4.11e-3 | 4.24e-3 | 3.88e-2 |
-| | 5 | 7.91e-3 | 7.95e-3 | 1.01 [1.00, 1.01] | 1.10e-2 | 1.17e-2 | |
-| | 10 | **9.60e-3** | 1.04e-2 | 1.08 [1.03, 1.18] | 1.68e-2 | 1.83e-2 | |
-| | 20 | **1.30e-2** | 2.07e-2 | 1.60 [1.04, 2.36] | 2.83e-2 | 3.02e-2 | 3.24e-2 |
-| | 20, without window 926 | 1.30e-2 | 1.37e-2 | 1.05 | | | |
-| 1→79, n=100 | 1 | 4.33e-3 | **4.05e-3** | **0.94** [0.90, 0.97] | 4.22e-3 | 4.18e-3 | |
-| | 20 | **1.27e-2** | 1.32e-2 | 1.04 [1.02, 1.08] | 2.82e-2 | 2.82e-2 | |
-| | 79 | **2.50e-2** | 2.80e-2 | 1.12 [1.04, 1.22] | 4.52e-2 | 4.52e-2 | 3.97e-2 |
+| 1 | 4.113e-3 | **3.770e-3** | **0.917** [0.907, 0.926] | 0.917 | 4.109e-3 | 4.239e-3 | 3.884e-2 |
+| 5 | 7.908e-3 | 7.951e-3 | 1.005 [0.996, 1.014] | 1.005 | 1.096e-2 | 1.167e-2 | |
+| 10 | **9.604e-3** | 1.040e-2 | 1.083 [1.026, 1.179] | 1.036 | 1.680e-2 | 1.828e-2 | |
+| 20 | **1.299e-2** | 2.073e-2 | 1.596 [1.044, 2.361] | 1.058 | 2.828e-2 | 3.016e-2 | 3.243e-2 |
 
-![Free-running error, small vs large, identical training and windows](figures/fig6_small_vs_large_draft.png)
+**1 observed → 79 forecast (1,000 windows)**
 
-*Draft figure (`figures/fig6_small_vs_large_draft.py`): to be folded into
-`plot_results.py` once the 1→79 n=1000 comparison is reviewed.*
+| h | small 3×3×3 | large 5×5×5 | large ÷ small [95% CI] | without divergent | large's linear (= latent pers.) | true persistence |
+|---|---|---|---|---|---|---|
+| 1 | 4.296e-3 | **4.056e-3** | **0.944** [0.933, 0.955] | 0.945 | 4.253e-3 | 4.228e-3 |
+| 2 | 6.140e-3 | 6.113e-3 | 0.996 [0.986, 1.006] | 0.996 | 6.773e-3 | 6.765e-3 |
+| 5 | **8.485e-3** | 8.695e-3 | 1.025 [1.015, 1.035] | 1.025 | 1.180e-2 | 1.180e-2 |
+| 10 | **1.005e-2** | 1.030e-2 | 1.025 [1.015, 1.035] | 1.025 | 1.858e-2 | 1.859e-2 |
+| 20 | **1.336e-2** | 1.393e-2 | 1.043 [1.029, 1.056] | 1.041 | 3.048e-2 | 3.049e-2 |
+| 40 | **1.947e-2** | 2.068e-2 | 1.062 [1.042, 1.082] | 1.061 | 4.364e-2 | 4.364e-2 |
+| 60 | **2.467e-2** | 2.908e-2 | 1.179 [1.068, 1.367] | 1.084 | 4.824e-2 | 4.825e-2 |
+| 79 | **2.849e-2** | 4.809e-2 | 1.688 [1.104, 2.447] | 1.117 | 4.911e-2 | 4.911e-2 |
+
+The 1→79 n=100 run (v1's windows) agrees: ratio 0.94 at h1, 1.04 at h20 and
+1.12 at h79, with no divergent window among those 100.
+
+![Small vs large, identical training, free-running on identical windows](figures/fig6_small_vs_large.png)
+
+![Per-window final-horizon error, large vs small](figures/fig7_per_window.png)
+
+**Divergent windows.** A window counts as divergent if its component RMSE
+exceeds 0.1 m/s at any horizon. That is above the worst error of persistence or
+linear in any window of either setting (0.089 m/s), so it marks a model that has
+run away rather than a hard window. Component RMSE, m/s:
+
+| setting | window (case, start frame) | large model | small model, same window | true persistence |
+|---|---|---|---|---|
+| 60→20 | 926 (10p4, 804) | 0.023 at h9 → 0.057 at h10 → **0.284** at h20 | 0.018 at h20 | 0.052 at h20 |
+| 1→79 | 769 (11p4, 539) | 0.045 at h50 → 0.209 at h60 → **0.598** at h79 | 0.018 at h79 | 0.036 at h79 |
+| 1→79 | 594 (11p4, 84) | 0.036 at h60 → 0.060 at h70 → **0.278** at h79 | 0.021 at h79 | 0.041 at h79 |
+
+- **Large: 3 divergent windows in 2,000 window-rollouts. Small: none.**
+- These few windows dominate the large model's long-horizon averages: 56% of
+  its squared error at h20 (60→20) and at h79 (1→79). They are why its h79
+  error (4.81e-2) is about the same as persistence (4.91e-2), and why the
+  intervals widen late.
+- They are kept in the headline numbers because they are a real robustness
+  difference. The "without divergent" column removes them (from both models,
+  pairwise) to show the typical window.
 
 **Reading.**
-- **The large cube wins only the first 1–2 frames**, by 6–8% (the intervals
-  exclude 1). This matches its 4× more accurate codec and its lower
-  teacher-forced error.
-- **The two cross over near h5; from there the small cube is better**, and its
-  lead grows with horizon: 4% at h20 and 12% at h79 in 1→79, with the intervals
-  excluding 1 from h5. In 60→20 the small cube leads by 5% at h20 even with the
-  outlier below removed.
-- **The large model has one catastrophic divergence.** On window 926 (case
-  10p4, start frame 804) it tracks well to h9, then runs away: 0.057 m/s at h10
-  and 0.28 m/s at h20, 5.5× persistence. Linear, persistence and the small model
-  all stay sensible on the same window. This one window is 58% of the large
-  model's squared error at h20, hence the wide interval. The small model's worst
-  window of 1,000 at h20 is 0.027 m/s. It is kept in the headline numbers (it is
-  a real robustness difference) and shown without it alongside.
-- **Both are far ahead of every baseline and of v1.** Free-running, the large
-  control beats its own linear baseline by 27% at h20 (60→20) and 38% at h79,
-  reversing its teacher-forced deficit (ratio 1.22). It beats v1 as published by
-  10× at h1 and 1.4× at h79 with the same 5×5×5 input and 47 latents.
+- **The large cube wins only the first step**: by 8% (60→20) and 6% (1→79) at
+  h1, with intervals excluding 1. This matches its 4× more accurate codec and
+  its lower teacher-forced error. By h2 the two are level.
+- **From h5 on, the small cube is better in the typical window too.** In 1→79,
+  the ratio without divergent windows grows steadily: 1.03 at h5, 1.04 at h20,
+  1.06 at h40, 1.08 at h60, 1.12 at h79. Per window (fig7), the large model is
+  worse in 59–61% of windows, with a median ratio of 1.05.
+- **The large model is less stable when run free.** Three windows run away
+  (to 5.5–17× persistence), two of them in case 11p4, the case where every
+  method's worst windows sit, and in 1→79 only after h50. The small model never does, in any window or
+  setting.
+- **Both are still far ahead of the baselines and of v1.** The large control
+  beats its own linear baseline free-running by 27% at h20 (60→20) and by 35%
+  at h79 (1→79) once its divergent windows are removed. With them included it
+  only matches persistence at h79. It beats v1 as published by 10× at h1 with
+  the same 5×5×5 input and 47 latents.
 
 **What it means.**
-- **v1's published numbers were mostly the training setup.** The same input
-  size, retrained with the delta target and normalized inputs on a Mac budget,
-  cuts v1's error 1.4–10×.
+- **v1's published numbers were mostly the training setup.** The same input,
+  retrained with the delta target and normalized inputs on a Mac budget, is 10×
+  better at h1 and 1.6× at h20.
 - **The larger input does not buy free-running accuracy at this budget.** It
-  buys a better first step, then drifts faster and can diverge. The 3×3×3 is
-  equal or better beyond ~5 frames at a quarter of the input. That supports the
-  cheaper input and motivates the centroid-only size.
-- **Caveats.** The large model was still improving at epoch 50, so part of the
-  gap may close with more budget. The 1→79 comparison above uses 100 windows;
-  the n=1000 run is done and is to be reviewed and documented next.
+  buys a slightly better first step, then drifts faster and occasionally
+  diverges. The 3×3×3 is better beyond about 5 frames, more stable, and needs a
+  quarter of the input. That supports the cheaper input and motivates the
+  centroid-only size.
+- **Caveats.** The large model was still improving at epoch 50, so some of the
+  gap may close with more budget. The divergence count is small (3), so its rate
+  is uncertain, although the contrast with zero for the small model is clear.
+  The comparison combines input size and codec (47 v1 latents against 10
+  small-cube latents); separating them would need a 5×5×5 encoder with 10
+  latents.
 
 ## Is the transformer worth it over a linear model?
 

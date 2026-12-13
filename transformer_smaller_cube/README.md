@@ -231,6 +231,89 @@ dynamics, after the 1.76e-3 encoder floor (errors add roughly in quadrature).
 With `--predict-delta`, the run starts exactly at latent persistence, so the
 first epochs show directly whether the model learns any dynamics at all.
 
+### Run 3 progress (in progress, 2026-12-12)
+
+Teacher-forced, final frame, 400 validation windows, m/s:
+
+| epoch (step) | val latent MSE | transformer L2 | vs latent persistence |
+|---|---|---|---|
+| 1 (125) | 3.264e-5 | 4.052e-3 | +7.67% (beats true persistence) |
+| 2 (250) | 1.576e-5 | 3.307e-3 | +24.66% |
+| 3 (375) | 1.231e-5 | 3.047e-3 | +30.59% |
+| 4 (500) | 1.011e-5 | 2.888e-3 | +34.19% |
+| 5 (625) | 8.871e-6 | 2.788e-3 | +36.47% |
+| 6 (750) | 8.106e-6 | 2.720e-3 | +38.02% |
+| 7 (875) | 7.551e-6 | 2.645e-3 | +39.75% |
+| 8 (1000) | 7.022e-6 | 2.580e-3 | +41.22% |
+
+After 8 epochs (1 h 21 min), the transformer is 41% better than latent
+persistence and 39% better than true persistence. It is still 23% above the
+linear baseline (2.096e-3). It has closed 70% of the gap between latent
+persistence and the encoder ceiling (1.795e-3); the linear model closes 88%. The
+last three epochs each improved by about 0.07e-3 with no clear tapering yet, and
+the val latent MSE falls ~7% per epoch. A realistic estimate for crossing the
+linear baseline is epoch 15–30, inside the 50-epoch run. Train loss sits above
+val loss because of training dropout and within-epoch averaging, not
+overfitting; only ~32k of the 250k training windows have been seen. With 400
+windows a ±1% difference is noise: treat a narrow crossing as a tie until it is
+re-scored on all 2,000 validation windows.
+
+## Is the transformer worth it over a linear model?
+
+Not yet shown. One-step teacher-forced numbers cannot show it, because that is
+exactly where a linear model is strongest.
+
+**Why the linear baseline is so strong here**
+
+- One teacher-forced step is close to a linear problem. Changes at neighbouring
+  x positions are strongly correlated, so "copy the neighbour's change" alone is
+  53% better than persistence. Least squares gets that in closed form in under a
+  second.
+- The linear fit is advantaged: its inputs (x-1 neighbour, last 3 changes) were
+  chosen *after* the diagnostic showed what matters. The transformer has to find
+  that structure in 2,080 tokens of context without being told. That is what its
+  first ~1,000 steps buy.
+- Wakes are known to be nearly linear. Vortex shedding is low-dimensional and
+  close to periodic, which is why DMD (dynamic mode decomposition) and Koopman
+  models do well on wakes. Reviewers will expect a transformer paper to beat a
+  linear baseline, and may ask for DMD.
+- The training cost is modest: ~1.4 h on a laptop to pass persistence by 40%,
+  ~0.1% of v1's budget. The question is the payoff, not the cost.
+
+**Where a transformer could earn its cost**
+
+1. **Free-running rollouts.** Linear autoregressive models tend to fade to the
+   mean or blow up over many steps. They also lose the neighbour shortcut, which
+   becomes their own guess; history alone gives linear only ~6% over
+   persistence. If the transformer keeps its skill at horizons 10–79 and linear
+   does not, that is the case for it.
+2. **Long context.** The transformer sees 80 frames, the linear fit 3 changes.
+   Quasi-periodic shedding should reward memory of earlier cycles.
+3. **Nonlinear events and different flow speeds.** One linear fit across all 10
+   speed cases cannot adapt to each one (transitions, phase shifts). A
+   transformer told the speed can.
+4. **No hand-picked inputs.** Matching a hand-tuned linear model without the
+   hand-tuning has value when the structure is unknown in advance. That is a
+   weaker claim in a paper than beating it outright.
+
+**How it will be decided**
+
+1. **Free-running comparison, horizons 1–79:** transformer vs free-running
+   linear vs persistence (both kinds). This decides it.
+   - Transformer beats linear at medium or long horizons → worth it; that is
+     the paper's headline.
+   - Never beats linear → not worth it for this problem. That is still a
+     publishable finding: for this wake at this sampling, a linear model in
+     latent space matches a 4.8M-parameter transformer.
+2. **Middle ground:** a small MLP on the linear baseline's inputs. MLP beats
+   linear → nonlinearity matters, though maybe not attention. MLP does not →
+   the one-step dynamics are essentially linear at this scale.
+3. **Optional:** DMD on the latent sequences, to head off the obvious reviewer
+   request.
+
+If linear turns out to be enough, the three-size study is still publishable,
+with a different and arguably more useful message.
+
 ## Not done yet
 
 - Free-running (autoregressive) rollouts on the v1 evaluation windows, scored
@@ -239,3 +322,7 @@ first epochs show directly whether the model learns any dynamics at all.
   teacher-forced numbers shows whether rollout or representation limits skill.
 - A teacher-forced one-step baseline for v1 on the same validation windows.
 - A large-size (v1) control trained at the same reduced budget.
+- Re-score the best checkpoint on all 2,000 validation windows with a
+  per-window paired bootstrap interval on the gain over each baseline.
+- A small MLP on the linear baseline's inputs, and optionally DMD on the latent
+  sequences (see "Is the transformer worth it over a linear model?").

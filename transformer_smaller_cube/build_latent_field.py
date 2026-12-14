@@ -16,7 +16,7 @@ uses to recover which source frames each v1 window came from.
 ``--latent-source stored`` builds the same field from the v1 latents already stored
 in every source row (``latent_1``..``latent_47``) instead of encoding; ``--encoder``
 is then v1's scripted autoencoder, used only as the decoder for metrics. This is the
-large (5×5×5) control: identical grid, windows and truth, only the latents differ.
+Large 5×5×5 (retrained): identical grid, windows and truth, only the latents differ.
 
     python transformer_smaller_cube/build_latent_field.py --latent-source stored \
         --source-root /Users/kkreth/PycharmProjects/data/Final_Cubed_OG_Data_wLatent \
@@ -138,7 +138,7 @@ def main(argv=None):
     tasks = list_tasks(root, cases)
     frames = {c: sum(1 for t in tasks if t[0] == c) for c in cases}
     log.info(paint("Latent field build: " + ("small cube, encoding 3x3x3 with the v2 encoder" if a.latent_source == "encode"
-                                            else "LARGE 5x5x5 control, stored v1 latents"), BOLD, MAGENTA))
+                                            else "LARGE 5x5x5 (retrained), stored v1 latents"), BOLD, MAGENTA))
     log.info(rainbow(f"{'ENCODER' if a.latent_source == 'encode' else 'STORED V1 LATENTS | DECODER'} {a.encoder}"))
     log.info(f"{len(cases)} cases, {len(tasks):,} frames, grid {NUM_X}x{NUM_Y}x{NUM_Z}, latent {latent_dim} | output {a.output_dir}")
     out = {}

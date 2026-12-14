@@ -169,9 +169,25 @@ around each centroid:
 
 | Size | Neighbourhood | Values per centroid | Representation per token | Encoder | Transformer | Status |
 | --- | --- | ---: | --- | --- | --- | --- |
-| **Large** (v1) | 5×5×5, radius 2 | 375 | 47 latents (7.98×) | `encoder/autoencoderGEN3/` | `transformer/` | done: baseline results below |
+| **Large** (v1 published; Large 5×5×5 (retrained)) | 5×5×5, radius 2 | 375 | 47 latents (7.98×) | `encoder/autoencoderGEN3/` | `transformer/` (v1); retrained in `transformer_smaller_cube/` | v1 baseline results below; retrained: trained and rolled out |
 | **Small** (v2a) | 3×3×3, radius 1 | 81 | 10 latents (8.1×) | `encoder_smaller_cube/` | `transformer_smaller_cube/` | encoder tuned (centre L2 1.76e-3 m/s); transformer data verified, training ready |
-| **Singleton / centroid only** (v2b) | 1×1×1, the point itself | 3 | vx, vy, vz (no compression; standardised by `--normalize`) | none (identity) | `transformer_singleton/` | field and tooling ready, smoke-checked; training next |
+| **Singleton / centroid only** (v2b) | 1×1×1, the point itself | 3 | vx, vy, vz (no compression; standardised by `--normalize`) | none (identity) | `transformer_singleton/` | field built; training in progress (epoch 3: final-frame L2 2.887e-3 m/s) |
+
+**Naming used throughout the v2 documentation and figures.** The 5×5×5 size
+appears in two forms, and they are not the same model:
+
+| Name | What it is | Training |
+| --- | --- | --- |
+| **v1 (published)** | the original 5×5×5 transformer (`transformer/`), the published numbers | v1 protocol: raw-scaled tokens, absolute objective, 100 epochs × 250,000 windows on CUDA, effective batch 2051 |
+| **Large 5×5×5 (retrained)** | the same stored v1 47-latent inputs, retrained through the v2 pipeline (`transformer_smaller_cube/runs/large_latent47_delta_norm_e50x4000`) | exactly the small cube's run 3 settings: `--predict-delta --normalize`, 50 epochs × 4,000 windows on MPS, effective batch 32 |
+| Small 3×3×3 | v2 encoder, 10 latents | same as Large 5×5×5 (retrained) |
+| Singleton | centre velocity only, identity codec | same as Large 5×5×5 (retrained) |
+
+v1 had about 60× more training windows than the v2 runs, so comparing small
+against v1 directly mixes input size with training budget. The Large 5×5×5
+(retrained) removes the budget difference, so the size comparison (singleton vs
+small vs large) is between models trained identically. Earlier commits called
+this model the "large control"; run and rollout directory names keep `large_`.
 
 Each token also carries the same 5 metadata features: x, y, z, relative time and
 parameter. Token width is therefore 52 (large), 15 (small) or 8 (centroid only).
@@ -318,7 +334,7 @@ so free-running results will be harder.
 5. ☐ Teacher-forced one-step baseline for v1 (large) on the same validation
    windows, against both persistence baselines. This tells representation and
    rollout problems apart (point 2 above).
-6. ⏳ Large-size (v1) control trained at the same reduced budget as the small
+6. ⏳ Large 5×5×5 (retrained) model trained at the same reduced budget as the small
    cube, with the same delta objective and normalized scaling, so neither is
    confounded with the input size (v1's published numbers use raw scaling and the
    absolute objective). ✅ Tooling: `build_latent_field.py --latent-source stored`
@@ -341,16 +357,19 @@ so free-running results will be harder.
    improve free-running accuracy or stability at this budget.
    Figures: `transformer_smaller_cube/figures/fig6_small_vs_large.png` and
    `fig7_per_window.png`; details in `transformer_smaller_cube/README.md`
-   ("Large control: free-running rollouts").
+   ("Large 5×5×5 (retrained): free-running rollouts").
 7. ⏳ Singleton / centroid-only (`transformer_singleton/`). ✅ Tooling: an identity
    decoder and `build_field.py`, which hard-links the small-cube field's centre
    velocities as the "latents" (about 7 s, no new data pass, no extra disk). The
    small cube's `train.py` and `rollout.py` then run unchanged, with the same
    windows, settings and metrics as the other two sizes. Smoke checks: truth
    bit-identical to the small and large fields; latent persistence == true
-   persistence; ceiling 0; 6.9 windows/s; learning after 14 steps. ⏳ Train
-   (~8 h, run 3's settings), then the three rollouts and three-size figures.
-   Commands in `transformer_singleton/README.md`.
+   persistence; ceiling 0; 6.9 windows/s; learning after 14 steps. ✅ Field
+   built. ⏳ Training (~8 h, run 3's settings); at epoch 3 the teacher-forced
+   final-frame L2 is 2.887e-3 m/s, 1.56× its linear baseline (1.855e-3) and 32%
+   below persistence, and already lower than small run 3 at the same epoch
+   (3.047e-3). Then the three rollouts and three-size figures. Commands and the
+   early-epoch comparison are in `transformer_singleton/README.md`.
 8. ☐ Write up the three-way comparison: accuracy against persistence (teacher-
    forced and free-running), accuracy against v1 at equal budget, and training cost.
 
@@ -413,6 +432,24 @@ to move on to step 4. Full tables, interpretation and commands are in
 
 ## Version Notes
 
+### 2026-12-13 — Naming: "Large 5×5×5 (retrained)"; singleton training under way
+
+- The retrained 5×5×5 model, previously called the "large control", is now
+  **Large 5×5×5 (retrained)** in all documentation, figure labels, plot titles
+  and console banners, to separate it clearly from **v1 (published)**. A naming
+  table is in "The three sizes". No numbers changed. Figures fig1–fig7 and the
+  three large rollout `horizon_metrics.png` plots were redrawn with the new
+  label from their stored results (no retraining or re-rollout).
+- Singleton field built (`field_centre3`) and training started. Early epochs,
+  teacher-forced final-frame L2 in m/s: 3.823e-3, 3.326e-3, 2.887e-3 (epochs
+  1–3), against persistence 4.224e-3 and linear 1.855e-3. The `train`/`val`
+  numbers on the epoch line are squared errors (MSE, here in (m/s)², since the
+  singleton's latents are velocities), so they look about three orders of
+  magnitude smaller than the L2 lines; √8.39e-6 ≈ 2.9e-3 m/s is the same scale.
+  The real gap to linear is 1.56× (final frame) and 1.24× (all frames). The
+  comparison with the other sizes at the same epoch is in
+  `transformer_singleton/README.md`.
+
 ### 2026-12-13 — Singleton (centre-only) size prepared: `transformer_singleton/`
 
 - New directory `transformer_singleton/`, the third input size: the transformer
@@ -439,7 +476,7 @@ to move on to step 4. Full tables, interpretation and commands are in
   passed, 3 pre-existing failures (`test_transformer_data.py`, need the v1 HDF5
   environment variables).
 
-### 2026-12-13 — Large (5×5×5) control: 1→79 at 1,000 windows, figures
+### 2026-12-13 — Large 5×5×5 (retrained): 1→79 at 1,000 windows, figures
 
 - `rollouts/large_delta_norm_e50_ctx1_h79_n1000` (1,000 windows, 8 min). Paired
   with the small cube on the same windows, centroid L2 m/s: h1 4.06e-3 vs
@@ -454,13 +491,13 @@ to move on to step 4. Full tables, interpretation and commands are in
 - `plot_results.py`: new fig6_small_vs_large (both settings at n=1000, 95% bands,
   paired large ÷ small ratio, dotted curves with the divergent windows removed)
   and fig7_per_window (paired scatter of final-horizon error per window,
-  divergent windows circled). fig5_headline gains the large control. Input size
+  divergent windows circled). fig5_headline gains the Large 5×5×5 (retrained). Input size
   is an ordinal one-hue blue ramp (small #257de0, large #0e3d7e, #84b9f3
   reserved for centroid-only; validated with --ordinal), so fig3 now separates
   its two settings by line style. Direct-label swatches show the line style.
 - The draft fig6 script and image are removed (superseded).
 
-### 2026-12-13 — Large (5×5×5) control: free-running rollouts
+### 2026-12-13 — Large 5×5×5 (retrained): free-running rollouts
 
 - `rollouts/large_delta_norm_e50_ctx60_h20_n1000` and `..._ctx1_h79_n100`: same
   protocol, windows (identity with v1 verified) and settings as the small-cube
@@ -473,7 +510,7 @@ to move on to step 4. Full tables, interpretation and commands are in
   reaching 0.28 m/s at h20 (5.5× persistence), 58% of its h20 squared error.
   The h20 ratio is 1.60 [1.04, 2.36] with it and 1.05 without. No comparable
   failure for the small model (worst window 0.027 m/s).
-- The large control beats its own linear baseline free-running (27% at h20,
+- The Large 5×5×5 (retrained) beats its own linear baseline free-running (27% at h20,
   38% at h79) and v1 as published (10× at h1, 1.4× at h79).
 - Draft figure `transformer_smaller_cube/figures/fig6_small_vs_large_draft.png`
   (script beside it): error vs horizon for both settings with bootstrap bands,
@@ -481,7 +518,7 @@ to move on to step 4. Full tables, interpretation and commands are in
 - Pending: the 1→79 n=1000 rollout is complete but not yet reviewed or
   committed; then the centroid-only size (roadmap 7).
 
-### 2026-12-13 — Large (5×5×5) control trained
+### 2026-12-13 — Large 5×5×5 (retrained) trained
 
 - `runs/large_latent47_delta_norm_e50x4000`: 47 stored v1 latents, run 3's exact
   settings (`--predict-delta --normalize`, 50 × 4,000 windows, batch 8 × 4,
@@ -498,7 +535,7 @@ to move on to step 4. Full tables, interpretation and commands are in
 - Next: free-running rollouts on v1's evaluation windows, then small-vs-large
   figures.
 
-### 2026-12-13 — Large (5×5×5) control prepared
+### 2026-12-13 — Large 5×5×5 (retrained) prepared
 
 - `build_latent_field.py --latent-source stored`: builds the latent field from
   v1's stored `latent_1`–`latent_47` (no encoding); the manifest records
@@ -595,7 +632,7 @@ to move on to step 4. Full tables, interpretation and commands are in
   (v1's h=1 rollout is 9× worse than persistence); centroid-only trains
   directly on velocity.
 - Roadmap extended with a v1 teacher-forced baseline, an equal-budget v1
-  control, and a centroid-only build that reuses the latent field and window
+  retrain (now the Large 5×5×5 (retrained)), and a centroid-only build that reuses the latent field and window
   index.
 
 ### 2026-12-12 — Small-cube transformer pipeline

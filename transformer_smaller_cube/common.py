@@ -41,7 +41,7 @@ def case_name(param_value):
 # Input sizes of the three-size study. The field manifest says which one a field holds
 # (``input_size``); older fields predate the key and are told apart by ``latent_source``.
 INPUT_SIZES = {
-    "large": {"banner": "LARGE 5x5x5 CONTROL (stored v1 latents)", "title": "Large 5x5x5 control"},
+    "large": {"banner": "LARGE 5x5x5 (RETRAINED; stored v1 latents, v2 pipeline)", "title": "Large 5×5×5 (retrained)"},
     "small": {"banner": "SMALL 3x3x3 (v2 encoder latents)", "title": "Small-cube"},
     "singleton": {"banner": "SINGLETON 1x1x1 (centre velocity, no encoder)", "title": "Singleton (centre only)"},
 }

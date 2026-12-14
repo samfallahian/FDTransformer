@@ -11,8 +11,8 @@ Figures (written to --output-dir, overwritten on each run; they are derived file
   fig3_ratio_to_linear    transformer / linear error ratio vs horizon, both settings, 95% bands
   fig4_training_curves    teacher-forced final-frame error vs optimiser step, runs 1-3
   fig5_headline           error 1 and 20 frames ahead (60 observed), all methods side by side,
-                          including the large (5x5x5) control trained identically
-  fig6_small_vs_large     small 3x3x3 vs large 5x5x5 control, both settings at 1,000 windows,
+                          including the Large 5×5×5 (retrained) trained identically
+  fig6_small_vs_large     small 3x3x3 vs Large 5×5×5 (retrained), both settings at 1,000 windows,
                           95% bands, and the paired large / small error ratio
   fig7_per_window         per-window final-horizon error, large vs small (paired scatter),
                           with the divergent windows marked
@@ -47,7 +47,7 @@ LABEL = {"transformer": "Small-cube transformer", "linear": "Linear (= latent pe
          "true_persistence": "True persistence", "v1": "v1 transformer (5×5×5)", "ceiling": "Encoder ceiling"}
 STYLE = {"v1": "--", "ceiling": ":"}
 SIZE_COLOR = {"singleton": "#84b9f3", "small": "#257de0", "large": "#0e3d7e"}   # ordinal blue ramp
-SIZE_LABEL = {"small": "Small 3×3×3", "large": "Large 5×5×5 control"}
+SIZE_LABEL = {"small": "Small 3×3×3", "large": "Large 5×5×5 (retrained)"}
 DIVERGE_RMSE = 0.1                                # m/s, component RMSE; see the module docstring
 SCALE, UNIT = 1e3, "×10⁻³ m/s"                    # errors are plotted in units of 1e-3 m/s
 
@@ -227,11 +227,11 @@ def headline_figure(rdir, out, large_rdir=None):
     large = json.loads((large_rdir / "summary.json").read_text())["per_horizon"] if large_rdir else None
     rows = [("Small 3×3×3", COLOR["transformer"], lambda h: ph[h - 1]["transformer"])]
     if large:
-        rows.append(("Large 5×5×5 control", SIZE_COLOR["large"], lambda h: large[h - 1]["transformer"]))
+        rows.append(("Large 5×5×5 (retrained)", SIZE_COLOR["large"], lambda h: large[h - 1]["transformer"]))
     rows += [("Linear", COLOR["linear"], lambda h: ph[h - 1]["linear"]),
              ("True persistence", COLOR["true_persistence"], lambda h: ph[h - 1]["true_persistence"])]
     if v1:
-        rows.append(("v1 as published (5×5×5)", "#666666", lambda h: v1[h - 1]["autoregressive_v1"]))
+        rows.append(("v1 published (5×5×5)", "#666666", lambda h: v1[h - 1]["autoregressive_v1"]))
     fig, axes = plt.subplots(1, 2, figsize=(7.6, 0.55 * len(rows) + 0.9), sharex=True)
     for ax, h in zip(axes, (1, 20)):
         vals = [SCALE * get(h)["global_centroid_l2"] for _, _, get in rows]
@@ -250,7 +250,7 @@ def headline_figure(rdir, out, large_rdir=None):
     axes[0].set_xlim(0, max(axes[0].get_xlim()[1], axes[1].get_xlim()[1]) * 1.18)
     fig.suptitle("Forecast error after 60 observed frames, free-running", x=0.01, ha="left", fontweight="bold", fontsize=11)
     fig.tight_layout()
-    note = ("The small cube and the large control share the model, objective, input scaling, training windows and "
+    note = ("The small cube and the Large 5×5×5 (retrained) share the model, objective, input scaling, training windows and "
             "budget; only the input size (and its encoder) differs. v1 is the same 5×5×5 input as published, "
             "trained with raw inputs and an absolute target." if large else
             "v1 differs in input size and also in training setup (raw inputs, absolute target), so this is not yet "
@@ -327,7 +327,7 @@ def small_vs_large_figure(settings, out):
         if v1 is not None:
             y = v1[:len(h)] * SCALE
             ax.plot(h[:len(y)], y, color=INK, lw=1.1, ls="--")
-            ends.append((y[-1], "v1 as published", INK, "--"))
+            ends.append((y[-1], "v1 published", INK, "--"))
         for key, c, lab in (("small", cs, SIZE_LABEL["small"]), ("large", cl, SIZE_LABEL["large"])):
             lo, hi = d[key + "_band"]
             ax.fill_between(h, lo * SCALE, hi * SCALE, color=c, alpha=0.16, lw=0)
@@ -364,9 +364,9 @@ def small_vs_large_figure(settings, out):
     ax.text(1.15, 0.86, "↓ large better", fontsize=8, color=INK2, va="top")
     ax.text(1.15, 2.3, "dotted: divergent windows removed", fontsize=8, color=INK2, va="top")
     ax.set_xlabel("Frames ahead (log scale)")
-    ax.set_ylabel("Large error ÷ small error")
-    ax.set_title("Large ÷ small, paired 95% interval")
-    fig.suptitle("Small 3×3×3 vs large 5×5×5, identical training, free-running on identical windows", x=0.01,
+    ax.set_ylabel("Large (retrained) error ÷ small error")
+    ax.set_title("Large (retrained) ÷ small, paired 95% interval")
+    fig.suptitle("Small 3×3×3 vs Large 5×5×5 (retrained), identical training, free-running on identical windows", x=0.01,
                  ha="left", fontweight="bold", fontsize=12, y=1.02)
     notes = " ".join(n for *_, n in settings if n)
     caption(fig, "Both trained with the delta target and normalized inputs, 50 × 4,000 windows on MPS. Shaded: 95% "
@@ -403,10 +403,10 @@ def per_window_figure(settings, out):
         ax.annotate("equal error", (hi / 1.6, hi / 1.6), xytext=(4, -10), textcoords="offset points", fontsize=8,
                     color=INK2, rotation=45, ha="left", va="top")
         ax.set_xlabel(f"Small 3×3×3 error ({UNIT}, log)")
-        ax.set_ylabel(f"Large 5×5×5 error ({UNIT}, log)")
+        ax.set_ylabel(f"Large 5×5×5 (retrained) error ({UNIT}, log)")
         ax.set_title(title)
     caption(fig, "Each dot is one evaluation window, scored at the final horizon (centroid L2 of that window). Above "
-                 "the diagonal, the large control is worse on that window. 1,000 windows per panel, identical for both "
+                 "the diagonal, the Large 5×5×5 (retrained) is worse on that window. 1,000 windows per panel, identical for both "
                  f"sizes. Divergent: component RMSE above {DIVERGE_RMSE} m/s at any horizon.")
     return save(fig, out, "fig7_per_window")
 

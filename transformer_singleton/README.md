@@ -1,7 +1,7 @@
 # Singleton (centre-only) transformer: the third input size (v2b)
 
-> Part of the v2 three-size study: large 5×5×5 (`transformer/`, re-trained as the
-> large control in `transformer_smaller_cube/`), small 3×3×3
+> Part of the v2 three-size study: large 5×5×5 (v1 (published) in `transformer/`,
+> and the Large 5×5×5 (retrained) in `transformer_smaller_cube/`), small 3×3×3
 > (`transformer_smaller_cube/`), and this one, a single grid point. See the root
 > `README.md` for the study as a whole.
 
@@ -76,7 +76,7 @@ env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python transformer_singlet
   --verify-field /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/field_v1_latent47 \
   --output-dir   /Users/kkreth/PycharmProjects/data/transformer_singleton/field_centre3
 
-# 2. Train with the exact settings of small run 3 and the large control (~8 h on MPS)
+# 2. Train with the exact settings of small run 3 and the Large 5×5×5 (retrained) (~8 h on MPS)
 caffeinate -i env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python transformer_smaller_cube/train.py \
   --field-dir   /Users/kkreth/PycharmProjects/data/transformer_singleton/field_centre3 \
   --train-index /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/train_windows_all.npz \
@@ -93,6 +93,42 @@ Resume after an interruption: the same training command plus
 Then the three rollouts, with the same settings as for the other two sizes, into
 `transformer_singleton/rollouts/singleton_delta_norm_e50_{ctx60_h20_n1000, ctx1_h79_n100, ctx1_h79_n1000}`
 (the commands will be given when training is done).
+
+## Training progress (in progress, started 2026-12-13)
+
+The field was built at
+`/Users/kkreth/PycharmProjects/data/transformer_singleton/field_centre3` and
+training is running with the command above.
+
+**Reading the epoch line.** `train` and `val` are mean squared errors on the
+latents. For the singleton the latents *are* velocities, so they are in (m/s)²:
+val 8.39e-6 at epoch 3 is an RMS of about 2.9e-3 m/s, the same scale as the L2
+lines. They only look three orders of magnitude smaller because they are
+squared. Do not compare `val` across sizes: each size has its own latent units.
+Compare the m/s L2 lines.
+
+**Teacher-forced final-frame L2 (m/s), same validation windows for all sizes**
+
+| run | epoch 1 | epoch 2 | epoch 3 | epoch 50 | linear baseline | epoch 3 ÷ linear | epoch 50 ÷ linear |
+|---|---|---|---|---|---|---|---|
+| Small 3×3×3 (run 3) | 4.052e-3 | 3.307e-3 | 3.047e-3 | 2.073e-3 | 2.096e-3 | 1.45× | **0.99×** |
+| Large 5×5×5 (retrained) | 3.905e-3 | 3.060e-3 | 2.583e-3 | 1.299e-3 | 1.064e-3 | 2.43× | 1.22× |
+| **Singleton** | 3.823e-3 | 3.326e-3 | 2.887e-3 | — | 1.855e-3 | 1.56× | — |
+
+Persistence is 4.224e-3 for every size (singleton: latent persistence = true
+persistence, ceiling 0, as the identity codec requires). At epoch 3 the
+singleton's all-frames L2 is 2.260e-3 against linear 1.828e-3 (1.24×).
+
+- **A sound start.** The singleton is already lower than small run 3 at the
+  same epoch, and 32% below persistence.
+- **Beating linear teacher-forced is a close call.** Small run 3 fell about 32%
+  from epoch 3 to epoch 50; the singleton needs about 36%. If it follows the
+  same curve it ends just short, around 1.96e-3. The singleton's linear bar is
+  stronger than the small cube's (no codec error on its inputs), as the Large
+  5×5×5 (retrained)'s was (v1's more accurate codec).
+- **The free-running rollouts are the deciding test.** Small and large both beat
+  the free-running linear model by a wide margin at long horizons, whatever the
+  teacher-forced comparison showed.
 
 ## What to expect and how to read it
 
@@ -112,7 +148,7 @@ Then the three rollouts, with the same settings as for the other two sizes, into
 
 ## Still to do
 
-- Train (command above), then run the three rollouts.
+- Finish training (in progress), then run the three rollouts.
 - `transformer_singleton/plot_results.py`: three-size figures (singleton, small,
   large) on identical windows, reusing the helpers in
   `transformer_smaller_cube/plot_results.py`. Written once results exist, so that

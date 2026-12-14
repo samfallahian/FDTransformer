@@ -333,9 +333,9 @@ interval is below 1, and true persistence wins only at h=1 (by 1.6%).
 
 ![Training progress, runs 1-3](figures/fig4_training_curves.png)
 
-fig5 also carries the large (5×5×5) control. fig6 (small vs large, both
+fig5 also carries the Large 5×5×5 (retrained). fig6 (small vs large, both
 settings, paired ratio) and fig7 (per-window paired scatter, divergent windows
-circled) are shown in "Large control: free-running rollouts" below. Input size
+circled) are shown in "Large 5×5×5 (retrained): free-running rollouts" below. Input size
 is drawn as a one-hue blue ramp (small `#257de0`, large `#0e3d7e`, `#84b9f3`
 reserved for the singleton size), validated as an ordinal palette.
 
@@ -393,7 +393,13 @@ D=/Users/kkreth/PycharmProjects/data/transformer_smaller_cube
 # 1 observed -> 79 generated: --context-frames 1 --horizons 79 --samples 100 (v1's windows) or 1000
 ```
 
-## The large (5×5×5) control at the same settings (roadmap 6)
+## The Large 5×5×5 (retrained) at the same settings (roadmap 6)
+
+**Naming.** "Large 5×5×5 (retrained)" is the 5×5×5 size retrained here with run
+3's settings. It is not **v1 (published)**, the original 5×5×5 model trained with
+v1's protocol (100 epochs × 250,000 windows on CUDA); that appears in the figures
+as the dashed "v1" reference. Earlier commits called this model the "large
+control"; its run and rollout directories keep the `large_` prefix.
 
 **Why.** The small cube beats v1 by 2.5–9× free-running, but the two differ in
 more than input size. v1 was trained on CUDA with raw-scaled tokens and the
@@ -403,7 +409,7 @@ with everything else equal.
 
 **What is held identical**
 
-| | small (run 3) | large control |
+| | small (run 3) | Large 5×5×5 (retrained) |
 |---|---|---|
 | Latents | 10, v2 small-cube encoder (3×3×3 → 10) | **47, v1's stored latents** (5×5×5 → 47), as v1 used |
 | Model | `OrderedTransformerV1`, embed 256, 8 heads, 6 layers | same; token width 52 (4.79M params) |
@@ -438,7 +444,7 @@ env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python transformer_smaller
   --encoder     transformer/Model_GEN3_05_AttentionSE_absolute_best_scripted.pt \
   --output-dir  /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/field_v1_latent47
 
-# 2. Train the large control with run 3's exact settings (~8.3 h)
+# 2. Train the Large 5×5×5 (retrained) with run 3's exact settings (~8.3 h)
 caffeinate -i env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python transformer_smaller_cube/train.py \
   --field-dir   /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/field_v1_latent47 \
   --train-index /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/train_windows_all.npz \
@@ -452,13 +458,13 @@ caffeinate -i env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python trans
 Resume after an interruption: the same training command plus
 `--resume transformer_smaller_cube/runs/large_latent47_delta_norm_e50x4000/last.pt`.
 
-### Large control: training result (complete, 2026-12-13)
+### Large 5×5×5 (retrained): training result (complete, 2026-12-13)
 
 `runs/large_latent47_delta_norm_e50x4000`, from scratch, 50 epochs × 4,000
 windows, 6,250 steps, 8 h 26 min on MPS (~6.5 windows/s). Best epoch is 50
 (val latent MSE 8.83e-7). Teacher-forced, final frame, 400 val windows, m/s:
 
-| | large 5×5×5 (control) | small 3×3×3 (run 3) |
+| | Large 5×5×5 (retrained) | small 3×3×3 (run 3) |
 |---|---|---|
 | Transformer L2 / RMSE / MAE | **1.299e-3** / 7.50e-4 / 4.33e-4 | 2.073e-3 / 1.20e-3 / 7.76e-4 |
 | Latent persistence L2 | 4.246e-3 | 4.389e-3 |
@@ -470,7 +476,7 @@ windows, 6,250 steps, 8 h 26 min on MPS (~6.5 windows/s). Best epoch is 50
 | Transformer / ceiling | 2.8× | 1.16× |
 
 **Reading.**
-- In m/s the large control is 37% lower than the small cube, and both clear
+- In m/s the Large 5×5×5 (retrained) is 37% lower than the small cube, and both clear
   both persistence baselines by a wide margin.
 - Teacher-forced, it does **not** reach its own linear baseline. v1's codec is
   about 4× more accurate (ceiling 4.6e-4 against 1.8e-3), which makes linear
@@ -516,7 +522,7 @@ caffeinate -i env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python trans
   model, objective, scaling, windows, budget and metrics, with only the input
   size (and its codec) changed.
 
-### Large control: free-running rollouts (complete, 2026-12-13)
+### Large 5×5×5 (retrained): free-running rollouts (complete, 2026-12-13)
 
 Scored with `rollout.py` on v1's evaluation windows, with the same protocol and
 settings as the small-cube rollouts:
@@ -588,7 +594,7 @@ run away rather than a hard window. Component RMSE, m/s:
   (to 5.5–17× persistence), two of them in case 11p4, the case where every
   method's worst windows sit, and in 1→79 only after h50. The small model never does, in any window or
   setting.
-- **Both are still far ahead of the baselines and of v1.** The large control
+- **Both are still far ahead of the baselines and of v1.** The Large 5×5×5 (retrained)
   beats its own linear baseline free-running by 27% at h20 (60→20) and by 35%
   at h79 (1→79) once its divergent windows are removed. With them included it
   only matches persistence at h79. It beats v1 as published by 10× at h1 with
@@ -674,7 +680,6 @@ with a different and arguably more useful message.
 ## Not done yet
 
 - A teacher-forced one-step baseline for v1 on the same validation windows.
-- A large-size (v1) control trained at the same reduced budget: tooling ready, see "Next: the large (5×5×5) control".
 - Re-score the best checkpoint on all 2,000 validation windows with a
   per-window paired bootstrap interval on the gain over each baseline.
 - A small MLP on the linear baseline's inputs, and optionally DMD on the latent

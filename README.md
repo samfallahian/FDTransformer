@@ -17,7 +17,7 @@ README with detailed command-line options; this file is the clean project map.
 | `transformer/` | Builds transformer HDF5 datasets, trains `OrderedTransformerV1`, evaluates decoded predictions, and draws metrics/robustness plots. See `transformer/README.md`. |
 | `encoder_smaller_cube/` | **v2, small size (in progress):** 3×3×3 cube (81 values) → 10-latent encoder: dataset builder, trainer (warm start, LR schedules), v1-vs-v2 comparison. See `encoder_smaller_cube/README.md`. |
 | `transformer_smaller_cube/` | **v2, small size (training ready):** latent field builder, v1-window recovery, `OrderedTransformerV1` trainer on small-cube latents. See `transformer_smaller_cube/README.md`. |
-| `transformer_singleton/` | **v2, singleton (centre-only) size (training ready):** transformer on the centre velocity (u, v, w) of each grid point, no encoder. Identity decoder + field builder; reuses `transformer_smaller_cube/train.py` and `rollout.py` unchanged. See `transformer_singleton/README.md`. |
+| `transformer_singleton/` | **v2, singleton (centre-only) size (trained; rollouts next):** transformer on the centre velocity (u, v, w) of each grid point, no encoder. Identity decoder + field builder; reuses `transformer_smaller_cube/train.py` and `rollout.py` unchanged. See `transformer_singleton/README.md`. |
 | `pySINDy/` | Prepares raw, encoded, and predicted fields for SINDy physics recovery and runs recovery/evaluation experiments. See `pySINDy/README.md`. |
 | `helpers/` | Shared data loading, latent conversion, validation, and utility code used by the preprocessing and modeling stages. |
 | `configs/` | Shared project metadata. Pipeline path configuration now lives in each stage's JSON config file. |
@@ -171,7 +171,7 @@ around each centroid:
 | --- | --- | ---: | --- | --- | --- | --- |
 | **Large** (v1 published; Large 5×5×5 (retrained)) | 5×5×5, radius 2 | 375 | 47 latents (7.98×) | `encoder/autoencoderGEN3/` | `transformer/` (v1); retrained in `transformer_smaller_cube/` | v1 baseline results below; retrained: trained and rolled out |
 | **Small** (v2a) | 3×3×3, radius 1 | 81 | 10 latents (8.1×) | `encoder_smaller_cube/` | `transformer_smaller_cube/` | encoder tuned (centre L2 1.76e-3 m/s); transformer data verified, training ready |
-| **Singleton / centroid only** (v2b) | 1×1×1, the point itself | 3 | vx, vy, vz (no compression; standardised by `--normalize`) | none (identity) | `transformer_singleton/` | field built; training in progress (epoch 3: final-frame L2 2.887e-3 m/s) |
+| **Singleton / centroid only** (v2b) | 1×1×1, the point itself | 3 | vx, vy, vz (no compression; standardised by `--normalize`) | none (identity) | `transformer_singleton/` | trained: teacher-forced final-frame L2 1.281e-3 m/s, 0.69× its linear baseline; rollouts next |
 
 **Naming used throughout the v2 documentation and figures.** The 5×5×5 size
 appears in two forms, and they are not the same model:
@@ -194,6 +194,24 @@ parameter. Token width is therefore 52 (large), 15 (small) or 8 (centroid only).
 x-positions and cube points are both 4 grid units apart. A radius-2 cube shares
 4 of its 5 x-planes with the next token's cube; a radius-1 cube shares 2 of 3.
 Smaller sizes therefore repeat less of what neighbouring tokens already hold.
+
+### Teacher-forced result, all three sizes (2026-12-14)
+
+Same settings, same 400 validation windows and truth; final frame, m/s.
+
+| | Singleton | Small 3×3×3 | Large 5×5×5 (retrained) |
+| --- | ---: | ---: | ---: |
+| transformer L2 / RMSE / MAE | **1.281e-3** / 7.40e-4 / 4.25e-4 | 2.073e-3 / 1.197e-3 / 7.76e-4 | 1.299e-3 / 7.50e-4 / 4.33e-4 |
+| own linear baseline L2 | 1.855e-3 | 2.096e-3 | 1.064e-3 |
+| transformer ÷ own linear | **0.69** | 0.99 | 1.22 |
+| codec ceiling L2 | 0 | 1.795e-3 | 4.62e-4 |
+| gain over true persistence (4.224e-3) | 69.7% | 50.9% | 69.2% |
+
+The cheapest input (3 numbers, no encoder) is as accurate as the 5×5×5 one-step
+ahead and clearly beats the 3×3×3, whose encoder error alone exceeds the
+singleton's total error. Free-running comparisons follow once the singleton
+rollouts are run. Figure:
+`transformer_singleton/figures/figS1_training_three_sizes.png`.
 
 ### What is held fixed
 
@@ -365,13 +383,23 @@ so free-running results will be harder.
    windows, settings and metrics as the other two sizes. Smoke checks: truth
    bit-identical to the small and large fields; latent persistence == true
    persistence; ceiling 0; 6.9 windows/s; learning after 14 steps. ✅ Field
-   built. ⏳ Training (~8 h, run 3's settings); at epoch 3 the teacher-forced
-   final-frame L2 is 2.887e-3 m/s, 1.56× its linear baseline (1.855e-3) and 32%
-   below persistence, and already lower than small run 3 at the same epoch
-   (3.047e-3). Then the three rollouts and three-size figures. Commands and the
-   early-epoch comparison are in `transformer_singleton/README.md`.
+   built. ✅ Trained (8 h 03 min, run 3's settings). Teacher-forced final-frame
+   L2 **1.281e-3 m/s** (RMSE 7.40e-4, MAE 4.25e-4), +69.7% over persistence and
+   **0.69× its own linear baseline** (1.855e-3); below linear from epoch 10. It
+   equals the Large 5×5×5 (retrained) (1.299e-3) and is 38% better than the
+   small cube (2.073e-3), whose 10-latent codec alone loses 1.795e-3. Still
+   improving at epoch 50. Figure:
+   `transformer_singleton/figures/figS1_training_three_sizes.png`.
+   ⏳ Free-running rollouts (60→20 n1000, 1→79 n100 and n1000), then three-size
+   rollout figures and paired analysis. Commands in
+   `transformer_singleton/README.md` ("Next: free-running rollouts").
 8. ☐ Write up the three-way comparison: accuracy against persistence (teacher-
-   forced and free-running), accuracy against v1 at equal budget, and training cost.
+   forced and free-running), accuracy against v1 at equal budget, the codec-floor
+   argument (small is limited by its encoder, not its neighbourhood), and
+   training cost.
+9. ☐ Publication robustness (to decide): repeat seeds per size; re-score
+   teacher-forced on all 2,000 validation windows with a paired bootstrap; a
+   longer singleton run, since it was still improving at epoch 50.
 
 ### Results so far: small-cube encoder (2026-12-12)
 
@@ -431,6 +459,25 @@ to move on to step 4. Full tables, interpretation and commands are in
 `encoder_smaller_cube/README.md`.
 
 ## Version Notes
+
+### 2026-12-14 — Singleton trained: beats its linear baseline, equals the large
+
+- `transformer_singleton/runs/singleton_centre3_delta_norm_e50x4000` committed
+  (best.pt, history.csv, summary.json; last.pt git-ignored). 50 × 4,000
+  windows, 8 h 03 min on MPS, 4,769,283 parameters, best epoch 50.
+- Teacher-forced final frame: L2 1.281e-3 m/s, RMSE 7.40e-4, MAE 4.25e-4;
+  persistence 4.224e-3 (+69.7%); own linear 1.855e-3 (0.69×, below it from
+  epoch 10; all frames from epoch 7). Small 3×3×3: 2.073e-3 (0.99× linear).
+  Large 5×5×5 (retrained): 1.299e-3 (1.22× linear).
+- Reading: the singleton equals the large (1.4% apart, one seed, 400 windows)
+  and is 38% better than the small, whose codec ceiling (1.795e-3) exceeds the
+  singleton's whole error. The epoch-3 projection (~1.96e-3, just short of
+  linear) was wrong; the singleton fell faster than small run 3.
+- New `transformer_singleton/plot_results.py` →
+  `figures/figS1_training_three_sizes.png/.pdf`: error per epoch, ratio to own
+  linear, and the epoch-50 error budget per size.
+- Docs: three-size teacher-forced table (above), roadmap 7 and 9, singleton
+  README result section, rollout commands and plan.
 
 ### 2026-12-13 — Naming: "Large 5×5×5 (retrained)"; singleton training under way
 

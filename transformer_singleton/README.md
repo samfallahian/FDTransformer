@@ -92,65 +92,137 @@ Resume after an interruption: the same training command plus
 
 Then the three rollouts, with the same settings as for the other two sizes, into
 `transformer_singleton/rollouts/singleton_delta_norm_e50_{ctx60_h20_n1000, ctx1_h79_n100, ctx1_h79_n1000}`
-(the commands will be given when training is done).
+(commands in "Next: free-running rollouts" below).
 
-## Training progress (in progress, started 2026-12-13)
+## Training result (complete, 2026-12-14)
 
-The field was built at
-`/Users/kkreth/PycharmProjects/data/transformer_singleton/field_centre3` and
-training is running with the command above.
+Run `runs/singleton_centre3_delta_norm_e50x4000` (best.pt, history.csv,
+summary.json committed; last.pt is git-ignored): 50 epochs × 4,000 windows =
+6,250 optimiser steps, 8 h 03 min on MPS (about 7 windows/s), 4,769,283
+parameters. Best epoch 50 (val MSE 2.65e-6 (m/s)²); still improving at the end.
+The field is `/Users/kkreth/PycharmProjects/data/transformer_singleton/field_centre3`.
 
-**Reading the epoch line.** `train` and `val` are mean squared errors on the
-latents. For the singleton the latents *are* velocities, so they are in (m/s)²:
-val 8.39e-6 at epoch 3 is an RMS of about 2.9e-3 m/s, the same scale as the L2
-lines. They only look three orders of magnitude smaller because they are
-squared. Do not compare `val` across sizes: each size has its own latent units.
-Compare the m/s L2 lines.
+**Teacher-forced metrics at epoch 50, m/s, 400 validation windows (the same windows
+and truth for all three sizes)**
 
-**Teacher-forced final-frame L2 (m/s), same validation windows for all sizes**
+| final frame | Singleton | Small 3×3×3 (run 3) | Large 5×5×5 (retrained) |
+|---|---|---|---|
+| transformer L2 | **1.281e-3** | 2.073e-3 | 1.299e-3 |
+| transformer RMSE | **7.40e-4** | 1.197e-3 | 7.50e-4 |
+| transformer MAE | **4.25e-4** | 7.76e-4 | 4.33e-4 |
+| own linear baseline L2 | 1.855e-3 | 2.096e-3 | 1.064e-3 |
+| transformer ÷ own linear | **0.69** | 0.99 | 1.22 |
+| codec ceiling L2 | 0 (no codec) | 1.795e-3 | 4.62e-4 |
+| gain over latent persistence | 69.7% | 52.8% | 69.4% |
+| gain over true persistence (4.224e-3) | 69.7% | 50.9% | 69.2% |
+| first epoch below own linear (final / all frames) | 10 / 7 | 35 / 40 | never |
+| training time / parameters | 8.05 h / 4.77M | 8.30 h / 4.77M | 8.44 h / 4.79M |
 
-| run | epoch 1 | epoch 2 | epoch 3 | epoch 50 | linear baseline | epoch 3 ÷ linear | epoch 50 ÷ linear |
-|---|---|---|---|---|---|---|---|
-| Small 3×3×3 (run 3) | 4.052e-3 | 3.307e-3 | 3.047e-3 | 2.073e-3 | 2.096e-3 | 1.45× | **0.99×** |
-| Large 5×5×5 (retrained) | 3.905e-3 | 3.060e-3 | 2.583e-3 | 1.299e-3 | 1.064e-3 | 2.43× | 1.22× |
-| **Singleton** | 3.823e-3 | 3.326e-3 | 2.887e-3 | — | 1.855e-3 | 1.56× | — |
+All frames: singleton L2 1.255e-3 (RMSE 7.25e-4, MAE 4.24e-4) against linear
+1.828e-3 (0.69×), +70.0% over persistence.
 
-Persistence is 4.224e-3 for every size (singleton: latent persistence = true
-persistence, ceiling 0, as the identity codec requires). At epoch 3 the
-singleton's all-frames L2 is 2.260e-3 against linear 1.828e-3 (1.24×).
+![three sizes, teacher-forced](figures/figS1_training_three_sizes.png)
 
-- **A sound start.** The singleton is already lower than small run 3 at the
-  same epoch, and 32% below persistence.
-- **Beating linear teacher-forced is a close call.** Small run 3 fell about 32%
-  from epoch 3 to epoch 50; the singleton needs about 36%. If it follows the
-  same curve it ends just short, around 1.96e-3. The singleton's linear bar is
-  stronger than the small cube's (no codec error on its inputs), as the Large
-  5×5×5 (retrained)'s was (v1's more accurate codec).
-- **The free-running rollouts are the deciding test.** Small and large both beat
-  the free-running linear model by a wide margin at long horizons, whatever the
-  teacher-forced comparison showed.
+`figures/figS1_training_three_sizes.png` (`plot_results.py`): error per epoch,
+the ratio to each size's own linear baseline, and the epoch-50 error budget
+(codec ceiling | transformer | linear) per size.
 
-## What to expect and how to read it
+**Reading**
 
-- **The bar is higher.** The teacher-forced linear baseline on true velocities
-  is about 1.84e-3 m/s (measured earlier on 400 validation windows), against
-  2.10e-3 for small-cube latents and 1.06e-3 for v1's latents. Latent persistence
-  is about 4.22e-3 (= true persistence).
-- **Singleton matches small** → the 3×3×3 neighbourhood adds little beyond the
-  x-line and time history; the cheapest input suffices.
-- **Singleton is worse than small** → the y/z neighbourhood carries real
-  information. Small vs large already showed that more neighbourhood (with a
-  better codec) does not help free-running at this budget, so a worse singleton
-  would place the best size in the middle.
-- **Stability:** the divergent-window count (component RMSE > 0.1 m/s at any
-  horizon) is reported for every size. Large had 3 of 2,000 window-rollouts;
-  small had none.
+- **The singleton beats its linear baseline by 31%,** the only size that clearly
+  does teacher-forced (small: 1%, from epoch 35; large: never, 22% worse). It
+  crossed at epoch 10, much earlier than projected at epoch 3 (the ~1.96e-3
+  projection from small run 3's curve was wrong: the singleton fell faster,
+  with steep drops around epochs 4–6 and 17–20).
+- **The singleton equals the Large 5×5×5 (retrained) and is 38% better than the
+  small cube,** with 3 numbers per point instead of 47 or 10 latents and no
+  encoder. The singleton vs large difference (1.281 vs 1.299, 1.4%) is within
+  what a single seed on 400 windows can resolve; treat them as equal.
+- **The small cube is limited by its codec, not by its neighbourhood.** Its
+  encoder alone loses 1.79e-3 (the ceiling), which is more than the singleton
+  transformer's whole error. The extra y/z neighbourhood of the 3×3×3 cube does
+  not make up for what the 10-latent compression throws away.
+- **The 5×5×5 neighbourhood adds nothing teacher-forced at this budget.** The
+  large model has v1's accurate codec (ceiling 4.6e-4) and 47 latents of
+  neighbourhood, yet ends level with the singleton.
+- **"Own linear baseline" is a different bar per size.** The lowest number on
+  the board is the large's linear model (1.064e-3): one step ahead, a linear map
+  on v1's 47 latents is very strong. Free-running, that same linear model was no
+  better than persistence by h20 (30.5e-3 vs 30.2e-3). Teacher-forced numbers
+  rank one-step skill; the rollouts decide forecasting skill.
+
+**Caveats.** One seed per size; teacher-forced numbers are on 400 windows with
+no confidence interval yet; the singleton was still improving at epoch 50 (so
+were the others, more slowly: last-5-epoch change singleton −1.8%, small 0.1%,
+large −0.9%).
+
+**Reading the epoch line** (asked during training). `train` and `val` are mean
+squared errors on the latents. For the singleton the latents *are* velocities,
+so they are in (m/s)²: val 8.39e-6 at epoch 3 is an RMS of about 2.9e-3 m/s, the
+same scale as the L2 lines; they only look three orders of magnitude smaller
+because they are squared. Do not compare `val` across sizes (each has its own
+latent units); compare the m/s L2 lines.
+
+## Next: free-running rollouts
+
+The same protocol as the other two sizes: v1's evaluation windows
+(`evaluation_all_frames_1000.h5`), seed 42, KV-cached forward, paired bootstrap.
+The singleton field shares the small cube's grid, so the small cube's
+`eval_windows_1000.npz` index is used directly. Each refuses to overwrite an
+existing output directory.
+
+```bash
+cd /Users/kkreth/PycharmProjects/FDTransformer
+
+# 60 observed -> 20 generated, all 1,000 windows
+caffeinate -i env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python transformer_smaller_cube/rollout.py \
+  --checkpoint transformer_singleton/runs/singleton_centre3_delta_norm_e50x4000/best.pt \
+  --field-dir  /Users/kkreth/PycharmProjects/data/transformer_singleton/field_centre3 \
+  --eval-index /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/eval_windows_1000.npz \
+  --eval-h5    /Users/kkreth/PycharmProjects/data/evaluation_all_frames_1000.h5 \
+  --output-dir transformer_singleton/rollouts/singleton_delta_norm_e50_ctx60_h20_n1000 \
+  --context-frames 60 --horizons 20 --samples 1000 --batch-size 50 --device mps
+
+# 1 observed -> 79 generated, v1's 100 windows
+caffeinate -i env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python transformer_smaller_cube/rollout.py \
+  --checkpoint transformer_singleton/runs/singleton_centre3_delta_norm_e50x4000/best.pt \
+  --field-dir  /Users/kkreth/PycharmProjects/data/transformer_singleton/field_centre3 \
+  --eval-index /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/eval_windows_1000.npz \
+  --eval-h5    /Users/kkreth/PycharmProjects/data/evaluation_all_frames_1000.h5 \
+  --output-dir transformer_singleton/rollouts/singleton_delta_norm_e50_ctx1_h79_n100 \
+  --context-frames 1 --horizons 79 --samples 100 --batch-size 50 --device mps
+
+# 1 observed -> 79 generated, all 1,000 windows
+caffeinate -i env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python transformer_smaller_cube/rollout.py \
+  --checkpoint transformer_singleton/runs/singleton_centre3_delta_norm_e50x4000/best.pt \
+  --field-dir  /Users/kkreth/PycharmProjects/data/transformer_singleton/field_centre3 \
+  --eval-index /Users/kkreth/PycharmProjects/data/transformer_smaller_cube/eval_windows_1000.npz \
+  --eval-h5    /Users/kkreth/PycharmProjects/data/evaluation_all_frames_1000.h5 \
+  --output-dir transformer_singleton/rollouts/singleton_delta_norm_e50_ctx1_h79_n1000 \
+  --context-frames 1 --horizons 79 --samples 1000 --batch-size 50 --device mps
+```
+
+**How to read the outcome** (compared pairwise on identical windows)
+
+- **Singleton ≤ small free-running** → the codec-limit reading holds over long
+  horizons too, and the cheapest input is the best one.
+- **Singleton worse than small free-running, despite the teacher-forced lead** →
+  the neighbourhood helps keep rollouts on track (error accumulation), even
+  though it does not help one step ahead.
+- **Stability:** count divergent windows (component RMSE > 0.1 m/s at any
+  horizon). Large had 3 of 2,000 window-rollouts; small had none.
 
 ## Still to do
 
-- Finish training (in progress), then run the three rollouts.
-- `transformer_singleton/plot_results.py`: three-size figures (singleton, small,
-  large) on identical windows, reusing the helpers in
-  `transformer_smaller_cube/plot_results.py`. Written once results exist, so that
-  it is checked against real outputs.
-- Three-way paired analysis and the write-up (roadmap 8).
+1. Run the three rollouts above (into `transformer_singleton/rollouts/`).
+2. Extend `plot_results.py` with three-size free-running figures on identical
+   windows: error vs horizon with 95% bands (60→20, 1→79), paired ratios
+   singleton ÷ small and singleton ÷ large, per-window paired scatter with
+   divergent windows marked, and a three-size headline bar chart.
+3. Three-way paired analysis in this README and the root README.
+4. Write-up (roadmap 8): accuracy against persistence (teacher-forced and
+   free-running), against v1 (published) at equal and unequal budget, the
+   codec-floor argument, and training cost.
+5. For publication robustness (to decide): repeat seeds per size, re-score
+   teacher-forced on all 2,000 validation windows with a paired bootstrap, and
+   possibly a longer singleton run, since it was still improving.

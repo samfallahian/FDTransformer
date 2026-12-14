@@ -1,0 +1,166 @@
+{
+  "epochs_completed": 50,
+  "best_epoch": 50,
+  "best_val_loss": 2.647997823083785e-06,
+  "steps": 6250,
+  "device": "mps",
+  "parameters": 4769283,
+  "model_config": {
+    "LATENT_DIM": 3,
+    "INPUT_DIM": 8,
+    "EMBED_SIZE": 256,
+    "N_HEADS": 8,
+    "N_LAYERS": 6,
+    "DROPOUT": 0.1,
+    "BIAS": true,
+    "NUM_TIME": 80,
+    "NUM_X": 26
+  },
+  "objective": "delta",
+  "scaling": "normalized",
+  "reference": {
+    "windows": 1000,
+    "linear_history": 3,
+    "token_mean": [
+      0.6170477271080017,
+      0.42893868684768677,
+      0.42681044340133667,
+      -0.26923078298568726,
+      -0.6570000052452087,
+      0.1589999943971634,
+      39.5,
+      7.125999927520752
+    ],
+    "token_std": [
+      0.09221523255109787,
+      0.04879399389028549,
+      0.02679380588233471,
+      29.260839462280273,
+      42.52629089355469,
+      13.472108840942383,
+      23.092206954956055,
+      2.335303783416748
+    ],
+    "temporal_change_std": [
+      0.00400957465171814,
+      0.00462427968159318,
+      0.006688572466373444
+    ],
+    "spatial_change_std": [
+      0.008166496641933918,
+      0.014479978941380978,
+      0.008580032736063004
+    ]
+  },
+  "train_pool": 250000,
+  "windows_per_epoch": 4000,
+  "val_windows": 400,
+  "effective_batch": 32,
+  "v1_protocol": {
+    "effective_batch": 2051,
+    "physical_batch": 7,
+    "accum_steps": 293,
+    "epochs": 100,
+    "windows": 250000,
+    "lr": 0.0001,
+    "device": "cuda",
+    "best_val_latent_mse_v1_space": 8.517e-05
+  },
+  "start": null,
+  "field": {
+    "dir": "/Users/kkreth/PycharmProjects/data/transformer_singleton/field_centre3",
+    "encoder_sha256": "93309aff0716069b6a47dc124791b90834bac4524d09f81b94b8732b7eb8a426"
+  },
+  "latest_validation_m_per_s": {
+    "all_frames": {
+      "transformer": {
+        "global_centroid_l2": 0.0012550794536872226,
+        "mean_centroid_l2": 0.0008664785062542741,
+        "component_rmse": 0.0007246204604406864,
+        "component_mae": 0.00042359194096106397
+      },
+      "persistence": {
+        "global_centroid_l2": 0.0041782451458670985,
+        "mean_centroid_l2": 0.0034931364096157645,
+        "component_rmse": 0.002412310959706618,
+        "component_mae": 0.001700981026838385
+      },
+      "latent_persistence": {
+        "global_centroid_l2": 0.0041782451458670985,
+        "mean_centroid_l2": 0.0034931364096157645,
+        "component_rmse": 0.002412310959706618,
+        "component_mae": 0.001700981026838385
+      },
+      "linear": {
+        "global_centroid_l2": 0.001827865070823824,
+        "mean_centroid_l2": 0.001443019409436108,
+        "component_rmse": 0.001055318390682449,
+        "component_mae": 0.0006969080217615545
+      },
+      "reconstruction": {
+        "global_centroid_l2": 0.0,
+        "mean_centroid_l2": 0.0,
+        "component_rmse": 0.0,
+        "component_mae": 0.0
+      }
+    },
+    "final_frame": {
+      "transformer": {
+        "global_centroid_l2": 0.0012809055361858667,
+        "mean_centroid_l2": 0.000872549337143456,
+        "component_rmse": 0.0007395311561233921,
+        "component_mae": 0.0004251875112243494
+      },
+      "persistence": {
+        "global_centroid_l2": 0.004224203715116512,
+        "mean_centroid_l2": 0.0035170673557904197,
+        "component_rmse": 0.0024388451520343355,
+        "component_mae": 0.0017145470364975932
+      },
+      "latent_persistence": {
+        "global_centroid_l2": 0.004224203715116512,
+        "mean_centroid_l2": 0.0035170673557904197,
+        "component_rmse": 0.0024388451520343355,
+        "component_mae": 0.0017145470364975932
+      },
+      "linear": {
+        "global_centroid_l2": 0.0018546754421195463,
+        "mean_centroid_l2": 0.0014530112690866416,
+        "component_rmse": 0.0010707973657671083,
+        "component_mae": 0.0007021176277510326
+      },
+      "reconstruction": {
+        "global_centroid_l2": 0.0,
+        "mean_centroid_l2": 0.0,
+        "component_rmse": 0.0,
+        "component_mae": 0.0
+      }
+    }
+  },
+  "metric_definitions": "encoder_smaller_cube/metrics.py (performance_experiments/autoencoder_baseline.errors); teacher-forced next-token; persistence = true velocity, same x, previous frame; latent_persistence = decoded latent, same x, previous frame (same codec error as the transformer; headline criterion); linear = least-squares latent change from the last 3 same-x changes + the x-1 neighbour's current-frame change (teacher-forced, like the transformer); reconstruction = decoded true latent (encoder ceiling)",
+  "args": {
+    "field_dir": "/Users/kkreth/PycharmProjects/data/transformer_singleton/field_centre3",
+    "train_index": "/Users/kkreth/PycharmProjects/data/transformer_smaller_cube/train_windows_all.npz",
+    "val_index": "/Users/kkreth/PycharmProjects/data/transformer_smaller_cube/val_windows_2000.npz",
+    "output_dir": "transformer_singleton/runs/singleton_centre3_delta_norm_e50x4000",
+    "decoder": "None",
+    "init_from": "None",
+    "resume": "None",
+    "predict_delta": "True",
+    "normalize": "True",
+    "reference_windows": "1000",
+    "epochs": "50",
+    "windows_per_epoch": "4000",
+    "val_windows": "400",
+    "batch_size": "8",
+    "accum_steps": "4",
+    "lr": "0.0001",
+    "scheduler": "none",
+    "warmup_steps": "0",
+    "min_lr": "1e-06",
+    "num_workers": "0",
+    "seed": "42",
+    "device": "mps",
+    "no_progress": "False"
+  }
+}

@@ -616,6 +616,15 @@ run away rather than a hard window. Component RMSE, m/s:
   small-cube latents); separating them would need a 5×5×5 encoder with 10
   latents.
 
+## Third size: the singleton (2026-12-14)
+
+The centre-only singleton (`transformer_singleton/`), trained with exactly these
+settings, reaches teacher-forced final-frame L2 1.281e-3 m/s: 0.69× its linear
+baseline, level with the Large 5×5×5 (retrained) (1.299e-3) and 38% below run 3
+(2.073e-3). Run 3's encoder ceiling (1.795e-3) is above the singleton's total
+error, so the small cube is limited by its 10-latent codec rather than by its
+neighbourhood. Details and figure: `transformer_singleton/README.md`.
+
 ## Is the transformer worth it over a linear model?
 
 > **Update 2026-12-13: answered, yes.** Free-running, the linear model falls to

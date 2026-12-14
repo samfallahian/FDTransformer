@@ -163,13 +163,15 @@ same scale as the L2 lines; they only look three orders of magnitude smaller
 because they are squared. Do not compare `val` across sizes (each has its own
 latent units); compare the m/s L2 lines.
 
-## Next: free-running rollouts
+## Free-running rollouts (complete, 2026-12-14)
 
 The same protocol as the other two sizes: v1's evaluation windows
 (`evaluation_all_frames_1000.h5`), seed 42, KV-cached forward, paired bootstrap.
 The singleton field shares the small cube's grid, so the small cube's
-`eval_windows_1000.npz` index is used directly. Each refuses to overwrite an
-existing output directory.
+`eval_windows_1000.npz` index is used directly. Outputs (committed) in
+`rollouts/singleton_delta_norm_e50_{ctx60_h20_n1000, ctx1_h79_n100, ctx1_h79_n1000}`;
+v1's windows were confirmed identical for 60→20 and 1→79 n100. Run times 3.4 min,
+0.9 min and 8.5 min on MPS. Commands used:
 
 ```bash
 cd /Users/kkreth/PycharmProjects/FDTransformer
@@ -202,27 +204,88 @@ caffeinate -i env PYTHONDONTWRITEBYTECODE=1 .venv-og-validation/bin/python trans
   --context-frames 1 --horizons 79 --samples 1000 --batch-size 50 --device mps
 ```
 
-**How to read the outcome** (compared pairwise on identical windows)
+**Global centroid L2 (×10⁻³ m/s), 1,000 windows, identical for every column**
 
-- **Singleton ≤ small free-running** → the codec-limit reading holds over long
-  horizons too, and the cheapest input is the best one.
-- **Singleton worse than small free-running, despite the teacher-forced lead** →
-  the neighbourhood helps keep rollouts on track (error accumulation), even
-  though it does not help one step ahead.
-- **Stability:** count divergent windows (component RMSE > 0.1 m/s at any
-  horizon). Large had 3 of 2,000 window-rollouts; small had none.
+| setting, horizon | Singleton | Small 3×3×3 | Large 5×5×5 (retrained) | large, divergent removed | linear (singleton inputs) | true persistence |
+|---|---|---|---|---|---|---|
+| 60→20, h1 | 3.90 | 4.11 | **3.77** | 3.77 | 4.23 | 4.24 |
+| 60→20, h5 | 8.08 | **7.91** | 7.95 | 7.93 | 12.52 | 11.67 |
+| 60→20, h10 | 10.04 | **9.60** | 10.40 | 9.92 | 20.42 | 18.28 |
+| 60→20, h20 | 14.00 | **12.99** | 20.73 | 13.71 | 32.93 | 30.16 |
+| 1→79, h1 | 4.23 | 4.30 | **4.06** | 4.05 | 4.23 | 4.23 |
+| 1→79, h20 | 14.62 | **13.36** | 13.93 | 13.83 | 30.49 | 30.49 |
+| 1→79, h79 | **27.93** | 28.49 | 48.09 | 31.81 | 49.12 | 49.11 |
+
+**Paired ratios, singleton ÷ other size (95% paired bootstrap interval over windows)**
+
+| setting, horizon | ÷ Small | ÷ Large | ÷ Large, divergent removed |
+|---|---|---|---|
+| 60→20, h1 | **0.949** [0.939, 0.960] | 1.036 [1.028, 1.044] | 1.036 |
+| 60→20, h5 | 1.022 [1.012, 1.032] | 1.016 [1.005, 1.027] | 1.017 |
+| 60→20, h10 | 1.045 [1.032, 1.059] | 0.966 [0.885, 1.021] | 1.010 |
+| 60→20, h20 | 1.078 [1.058, 1.097] | **0.675** [0.457, 1.033] | 1.017 |
+| 1→79, h1 | 0.983 [0.971, 0.996] | 1.041 [1.031, 1.052] | 1.042 |
+| 1→79, h5 | 1.052 [1.041, 1.063] | 1.026 [1.015, 1.038] | 1.027 |
+| 1→79, h20 | 1.094 [1.073, 1.116] | 1.049 [1.026, 1.073] | 1.052 |
+| 1→79, h79 | **0.980** [0.965, 0.997] | **0.581** [0.402, 0.890] | **0.878** |
+
+**Divergent windows** (component RMSE > 0.1 m/s at any horizon): singleton **0 of
+2,000** window-rollouts, small 0, large 3 (926 in 60→20; 594 and 769 in 1→79).
+Per window at the final horizon the singleton is worse than small in 64% (60→20)
+and 53% (1→79) of windows, and worse than large in 51% and 42%.
+
+**Against v1 (published), same windows:** 60→20 v1 is 9.9× the singleton's
+error at h1 and 2.3× at h20. 1→79 (v1's 100 windows): 7.6× at h1, 3.1× at h20,
+1.5× at h79 (singleton 26.2e-3 vs v1 39.7e-3; small 1.6×, large 1.4× on the same
+100 windows).
+
+**Figures** (`plot_results.py`, PNG + PDF in `figures/`):
+
+| figure | shows |
+|---|---|
+| `figS2_rollouts_three_sizes.png` | error vs horizon, both settings, all three sizes with 95% bands, persistence, linear, v1 |
+| `figS3_paired_ratios.png` | singleton ÷ small and singleton ÷ large vs horizon, paired 95% interval |
+| `figS4_per_window.png` | per-window final-horizon error, singleton vs small (top) and vs large (bottom) |
+| `figS5_headline.png` | bars at the first and last horizon of both settings, all methods |
+
+![three sizes, free-running](figures/figS2_rollouts_three_sizes.png)
+![paired ratios](figures/figS3_paired_ratios.png)
+
+**Reading**
+
+- **Free-running, input size matters little.** The three sizes stay within about
+  10% of each other at every horizon in typical windows. All beat persistence and
+  linear by about 2× at h20 and 1.8× at h79, and beat v1 (published) by 1.5–10×.
+- **The singleton's 38% teacher-forced lead over the small cube does not carry
+  over.** It is better one step ahead (5% at h1 with 60 observed frames) and at
+  the end of the long rollout (2% at h79), but 2–9% worse in between (h5–h20;
+  every interval excludes 1). This fits the earlier observation that the codec
+  floor matters only at short horizons: one step ahead the small cube pays its
+  encoder error, while over a rollout the error is dominated by the dynamics,
+  where the 3×3×3 neighbourhood gives a small mid-horizon edge.
+- **Against the Large 5×5×5 (retrained)** the singleton is 2–5% worse in typical
+  windows up to h20, and 12% better at h79 even with the large model's divergent
+  windows removed. Counting them, it is far better at long horizons.
+- **Stability is the clearest size effect.** The singleton and small never
+  diverge in 2,000 window-rollouts each; the large does 3 times, and those 3
+  windows carry most of its long-horizon error.
+- **For the paper:** the cheapest input (3 numbers per point, no encoder, no
+  encoder training) is as good as the 3×3×3 and better than the 5×5×5 over long
+  horizons, stable, and the clear winner one step ahead. The small cube's
+  mid-horizon edge (5–9%) is the only measurable benefit of a neighbourhood.
+
+**Caveats.** One training seed per size. The intervals cover the choice of
+windows, not training randomness, so differences of a few percent (singleton vs
+small at h5–h20) need repeated seeds before they can be claimed. The singleton
+was still improving at epoch 50.
 
 ## Still to do
 
-1. Run the three rollouts above (into `transformer_singleton/rollouts/`).
-2. Extend `plot_results.py` with three-size free-running figures on identical
-   windows: error vs horizon with 95% bands (60→20, 1→79), paired ratios
-   singleton ÷ small and singleton ÷ large, per-window paired scatter with
-   divergent windows marked, and a three-size headline bar chart.
-3. Three-way paired analysis in this README and the root README.
-4. Write-up (roadmap 8): accuracy against persistence (teacher-forced and
-   free-running), against v1 (published) at equal and unequal budget, the
-   codec-floor argument, and training cost.
-5. For publication robustness (to decide): repeat seeds per size, re-score
-   teacher-forced on all 2,000 validation windows with a paired bootstrap, and
-   possibly a longer singleton run, since it was still improving.
+1. Write-up (roadmap 8): accuracy against persistence (teacher-forced and
+   free-running), against v1 (published), the codec-floor argument (one-step vs
+   rollout), stability, and training cost (8.05 / 8.30 / 8.44 h, ~4.8M
+   parameters each; the singleton needs no encoder training at all).
+2. Publication robustness (roadmap 9, to decide): repeat seeds per size (needed
+   before claiming the few-percent singleton vs small differences); re-score
+   teacher-forced on all 2,000 validation windows with a paired bootstrap; a
+   longer singleton run.

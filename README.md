@@ -17,7 +17,7 @@ README with detailed command-line options; this file is the clean project map.
 | `transformer/` | Builds transformer HDF5 datasets, trains `OrderedTransformerV1`, evaluates decoded predictions, and draws metrics/robustness plots. See `transformer/README.md`. |
 | `encoder_smaller_cube/` | **v2, small size (in progress):** 3×3×3 cube (81 values) → 10-latent encoder: dataset builder, trainer (warm start, LR schedules), v1-vs-v2 comparison. See `encoder_smaller_cube/README.md`. |
 | `transformer_smaller_cube/` | **v2, small size (training ready):** latent field builder, v1-window recovery, `OrderedTransformerV1` trainer on small-cube latents. See `transformer_smaller_cube/README.md`. |
-| `transformer_singleton/` | **v2, singleton (centre-only) size (trained; rollouts next):** transformer on the centre velocity (u, v, w) of each grid point, no encoder. Identity decoder + field builder; reuses `transformer_smaller_cube/train.py` and `rollout.py` unchanged. See `transformer_singleton/README.md`. |
+| `transformer_singleton/` | **v2, singleton (centre-only) size (trained and rolled out):** transformer on the centre velocity (u, v, w) of each grid point, no encoder. Identity decoder + field builder; reuses `transformer_smaller_cube/train.py` and `rollout.py` unchanged. See `transformer_singleton/README.md`. |
 | `pySINDy/` | Prepares raw, encoded, and predicted fields for SINDy physics recovery and runs recovery/evaluation experiments. See `pySINDy/README.md`. |
 | `helpers/` | Shared data loading, latent conversion, validation, and utility code used by the preprocessing and modeling stages. |
 | `configs/` | Shared project metadata. Pipeline path configuration now lives in each stage's JSON config file. |
@@ -171,7 +171,7 @@ around each centroid:
 | --- | --- | ---: | --- | --- | --- | --- |
 | **Large** (v1 published; Large 5×5×5 (retrained)) | 5×5×5, radius 2 | 375 | 47 latents (7.98×) | `encoder/autoencoderGEN3/` | `transformer/` (v1); retrained in `transformer_smaller_cube/` | v1 baseline results below; retrained: trained and rolled out |
 | **Small** (v2a) | 3×3×3, radius 1 | 81 | 10 latents (8.1×) | `encoder_smaller_cube/` | `transformer_smaller_cube/` | encoder tuned (centre L2 1.76e-3 m/s); transformer data verified, training ready |
-| **Singleton / centroid only** (v2b) | 1×1×1, the point itself | 3 | vx, vy, vz (no compression; standardised by `--normalize`) | none (identity) | `transformer_singleton/` | trained: teacher-forced final-frame L2 1.281e-3 m/s, 0.69× its linear baseline; rollouts next |
+| **Singleton / centroid only** (v2b) | 1×1×1, the point itself | 3 | vx, vy, vz (no compression; standardised by `--normalize`) | none (identity) | `transformer_singleton/` | done: teacher-forced 1.281e-3 m/s (0.69× linear); free-running within ~10% of small, no divergence |
 
 **Naming used throughout the v2 documentation and figures.** The 5×5×5 size
 appears in two forms, and they are not the same model:
@@ -209,9 +209,30 @@ Same settings, same 400 validation windows and truth; final frame, m/s.
 
 The cheapest input (3 numbers, no encoder) is as accurate as the 5×5×5 one-step
 ahead and clearly beats the 3×3×3, whose encoder error alone exceeds the
-singleton's total error. Free-running comparisons follow once the singleton
-rollouts are run. Figure:
+singleton's total error. Figure:
 `transformer_singleton/figures/figS1_training_three_sizes.png`.
+
+### Free-running result, all three sizes (2026-12-14)
+
+Global centroid L2 (×10⁻³ m/s) on the same 1,000 v1 evaluation windows.
+
+| setting, horizon | Singleton | Small 3×3×3 | Large 5×5×5 (retrained) | true persistence | v1 (published) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 60→20, h1 | 3.90 | 4.11 | **3.77** | 4.24 | 38.84 |
+| 60→20, h20 | 14.00 | **12.99** | 20.73 (13.71 without 1 divergent window) | 30.16 | 32.43 |
+| 1→79, h1 | 4.23 | 4.30 | **4.06** | 4.23 | — |
+| 1→79, h79 | **27.93** | 28.49 | 48.09 (31.81 without 2 divergent windows) | 49.11 | — |
+| divergent windows (of 2,000) | 0 | 0 | 3 | — | — |
+
+Free-running, the three sizes stay within about 10% of each other in typical
+windows, and all beat persistence about 2× at long horizons. The singleton's
+teacher-forced lead over the small cube does not carry over: it is better at
+h1 and h79 but 2–9% worse at h5–h20 (paired intervals exclude 1). The codec floor
+matters one step ahead; over a rollout the dynamics dominate. The clearest size
+effect is stability: only the large diverges. One seed per size, so few-percent
+differences need repeated seeds. Figures: `transformer_singleton/figures/`
+`figS2_rollouts_three_sizes.png`, `figS3_paired_ratios.png`, `figS4_per_window.png`,
+`figS5_headline.png`.
 
 ### What is held fixed
 
@@ -376,7 +397,7 @@ so free-running results will be harder.
    Figures: `transformer_smaller_cube/figures/fig6_small_vs_large.png` and
    `fig7_per_window.png`; details in `transformer_smaller_cube/README.md`
    ("Large 5×5×5 (retrained): free-running rollouts").
-7. ⏳ Singleton / centroid-only (`transformer_singleton/`). ✅ Tooling: an identity
+7. ✅ Singleton / centroid-only (`transformer_singleton/`). ✅ Tooling: an identity
    decoder and `build_field.py`, which hard-links the small-cube field's centre
    velocities as the "latents" (about 7 s, no new data pass, no extra disk). The
    small cube's `train.py` and `rollout.py` then run unchanged, with the same
@@ -390,9 +411,13 @@ so free-running results will be harder.
    small cube (2.073e-3), whose 10-latent codec alone loses 1.795e-3. Still
    improving at epoch 50. Figure:
    `transformer_singleton/figures/figS1_training_three_sizes.png`.
-   ⏳ Free-running rollouts (60→20 n1000, 1→79 n100 and n1000), then three-size
-   rollout figures and paired analysis. Commands in
-   `transformer_singleton/README.md` ("Next: free-running rollouts").
+   ✅ Free-running rollouts (60→20 n1000, 1→79 n100 and n1000) on v1's windows.
+   The teacher-forced lead does not carry over: singleton ÷ small is 0.95 at h1,
+   1.02–1.09 at h5–h20 (intervals exclude 1) and 0.98 at h79 (1→79). Against the
+   large it is 2–5% worse to h20 in typical windows and 12% better at h79.
+   No divergent windows in 2,000 (small 0, large 3). It beats v1 (published) by
+   1.5–10× on the same windows. Figures `transformer_singleton/figures/figS2`–`figS5`;
+   details in `transformer_singleton/README.md`.
 8. ☐ Write up the three-way comparison: accuracy against persistence (teacher-
    forced and free-running), accuracy against v1 at equal budget, the codec-floor
    argument (small is limited by its encoder, not its neighbourhood), and
@@ -459,6 +484,23 @@ to move on to step 4. Full tables, interpretation and commands are in
 `encoder_smaller_cube/README.md`.
 
 ## Version Notes
+
+### 2026-12-14 — Singleton free-running rollouts; three-size figures
+
+- Rollouts committed: `transformer_singleton/rollouts/singleton_delta_norm_e50_`
+  `{ctx60_h20_n1000, ctx1_h79_n100, ctx1_h79_n1000}` (v1 windows identical;
+  ceiling ~1.3e-8 from float32 unit conversion, as expected).
+- Paired with small and large on identical windows: singleton ÷ small 0.949
+  [0.939, 0.960] at 60→20 h1, 1.078 [1.058, 1.097] at h20; 1→79: 1.094 at h20,
+  0.980 [0.965, 0.997] at h79. Singleton ÷ large (divergent removed) 1.02–1.05
+  to h20, 0.878 at h79. No singleton divergences (large: 3 of 2,000).
+- Singleton vs v1 (published) on the same windows: 9.9× better at 60→20 h1,
+  2.3× at h20; 1.5× at 1→79 h79 (100 windows).
+- `transformer_singleton/plot_results.py` extended: figS2 (error vs horizon, all
+  sizes, bands), figS3 (paired ratios), figS4 (per-window scatter vs small and
+  large), figS5 (headline bars); paired statistics printed to the console.
+- Docs: free-running tables in the v2 section and the singleton README,
+  roadmap 7 complete, reading and caveats (one seed per size).
 
 ### 2026-12-14 — Singleton trained: beats its linear baseline, equals the large
 
